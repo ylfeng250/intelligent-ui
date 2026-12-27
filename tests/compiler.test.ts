@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { compileDil } from "../src/compiler/index.ts";
+import { repairPartial } from "../src/compiler/repair.ts";
+
+const TEAM = `## Team plan estimate
+
+Drag the slider to see the **monthly price** for your team.
+
+{@body const [seats, setSeats] = DIL.useState(8)}
+{@body const price = seats * 29}
+<box border padding={3} gap={2}>
+  <slider min={1} max={50} value={seats} onChange={setSeats}/>
+  <title size="xl">\${price}/mo</title>
+</box>
+`;
+
+test("compiles team plan into jsx program and constants", () => {
+  const compiled = compileDil(TEAM);
+  assert.match(compiled.code, /DIL\.useState\(8, \{ key: "seats" \}\)/);
+  assert.match(compiled.code, /__dil\.jsx\("slider"/);
+  assert.match(compiled.code, /__dil\.jsx\("box"/);
+  assert.equal(compiled.constants["0"], "Team plan estimate");
+  assert.ok(Object.values(compiled.constants).some((v) => v.includes("monthly price")));
+  assert.equal(compiled.recoveryDiagnostics.length, 0);
+});
+
+test("repairs half-written tags and keeps partial text", () => {
+  const partial = "## Team plan estimate\n\nDrag the slider to see the **monthly";
+  const repaired = repairPartial(partial);
+  assert.equal(repaired.source.includes("monthly"), true);
+  const compiled = compileDil(partial);
+  assert.match(compiled.code, /Team plan estimate|__dilConstants/);
+});
+
+test("drops incomplete tag and auto-closes open box with content", () => {
+  const partial = `<box border padding={3}>\n  hello\n<slider min={1}`;
+  const repaired = repairPartial(partial);
+  assert.equal(repaired.source.includes("<slider"), false);
+  assert.match(repaired.source, /<\/box>/);
+  assert.ok(repaired.diagnostics.some((d) => d.code === "unterminated_tag"));
+});
+
+test("strips unknown props and invalid literals", () => {
+  const compiled = compileDil(`<box border padding={3} gap="1" fill="#fff"><icon name="check" fill="#0f0"/></box>`);
+  assert.ok(compiled.diagnostics.some((d) => d.code === "unknown_prop"));
+  assert.ok(compiled.diagnostics.some((d) => d.code === "invalid_literal"));
+  assert.equal(compiled.code.includes("fill"), false);
+  assert.equal(compiled.code.includes('gap: "1"'), false);
+});
+
+test("unknown component is dropped but children remain", () => {
+  const compiled = compileDil(`<widget foo="bar"><text>keep me</text></widget>`);
+  assert.ok(compiled.diagnostics.some((d) => d.code === "unknown_component"));
+  assert.equal(compiled.code.includes('"widget"'), false);
+  assert.ok(Object.values(compiled.constants).includes("keep me"));
+});
+
+test("fallback markdown keeps prose and omits computed values", () => {
+  const compiled = compileDil(TEAM);
+  assert.match(compiled.fallbackMarkdown, /Team plan estimate/);
+  assert.match(compiled.fallbackMarkdown, /monthly price/);
+  assert.equal(compiled.fallbackMarkdown.includes("232"), false);
+});

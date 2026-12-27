@@ -1,0 +1,56 @@
+{
+  "name": "intelligent-ui",
+  "version": "0.2.0",
+  "description": "Open-source ChatGPT Intelligent UI stack: A2UI-superset catalog, schema-driven MDX prompt generator, streaming compiler, sandboxed runtime, and framework-agnostic client SDK.",
+  "license": "MIT",
+  "homepage": "https://ui.hopev5.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ylfeng250/intelligent-ui.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ylfeng250/intelligent-ui/issues"
+  },
+  "keywords": [
+    "intelligent-ui",
+    "generative-ui",
+    "mdx",
+    "a2ui",
+    "llm",
+    "streaming-ui",
+    "sandbox",
+    "chatgpt"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "type": "module",
+  "files": [
+    "src",
+    "docs",
+    "examples",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": "./src/sdk/index.ts",
+    "./catalog": "./src/sdk/catalog.ts",
+    "./prompt": "./src/sdk/prompt.ts",
+    "./server": "./src/sdk/server.ts",
+    "./client": "./src/sdk/client.ts"
+  },
+  "scripts": {
+    "dev": "node server/index.ts",
+    "build": "vite build",
+    "start": "node server/prod.ts",
+    "preview": "vite preview --port 5178",
+    "test": "node --test tests/*.test.ts",
+    "bench": "node scripts/bench.ts",
+    "edge": "node scripts/edge-cases.ts",
+    "boundary": "node scripts/boundary-suite.ts"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.2",
+    "vite": "^6.3.5"
+  }
+}
