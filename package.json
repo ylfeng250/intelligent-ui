@@ -1,6 +1,6 @@
 {
   "name": "intelligent-ui",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Open-source ChatGPT Intelligent UI stack: A2UI-superset catalog, schema-driven MDX prompt generator, streaming compiler, sandboxed runtime, and framework-agnostic client SDK.",
   "license": "MIT",
   "homepage": "https://ui.hopev5.com",
@@ -26,16 +26,21 @@
   },
   "type": "module",
   "files": [
+    "bin",
     "src",
     "docs",
     "examples",
     "LICENSE",
     "README.md"
   ],
+  "bin": {
+    "intelligent-ui": "./bin/intelligent-ui.mjs"
+  },
   "exports": {
     ".": "./src/sdk/index.ts",
     "./catalog": "./src/sdk/catalog.ts",
     "./prompt": "./src/sdk/prompt.ts",
+    "./validate": "./src/sdk/validate.ts",
     "./server": "./src/sdk/server.ts",
     "./client": "./src/sdk/client.ts"
   },
@@ -47,7 +52,8 @@
     "test": "node --test tests/*.test.ts",
     "bench": "node scripts/bench.ts",
     "edge": "node scripts/edge-cases.ts",
-    "boundary": "node scripts/boundary-suite.ts"
+    "boundary": "node scripts/boundary-suite.ts",
+    "eval": "node scripts/eval-benchmark.ts"
   },
   "devDependencies": {
     "typescript": "^5.8.2",

@@ -391,3 +391,5 @@ function stripAsyncRequests(compiled: CompiledProgram): Omit<CompiledProgram, "a
 export { buildModelMessages, buildSystemPrompt } from "./prompt.ts";
 export type { ActionDoc, BuildPromptOptions, ChatMessage, DataBindingDoc, StateSnapshotMap } from "./prompt.ts";
 export { CATALOG, DESIGN_TOKENS, defineCatalog, extendCatalog } from "./catalog.ts";
+export { autoFixMdx, formatValidationFeedback, stripOuterCodeFence, validateMdx } from "./validate.ts";
+export type { ValidateOptions, ValidationIssue, ValidationResult, ValidationSeverity } from "./validate.ts";

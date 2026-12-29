@@ -13,7 +13,7 @@ export type RepairResult = {
   incomplete: boolean;
 };
 
-export function repairPartial(input: string, options: { implicitClose?: boolean } = {}): RepairResult {
+export function repairPartial(input: string, options: { implicitClose?: boolean; streaming?: boolean } = {}): RepairResult {
   const diagnostics: Diagnostic[] = [];
   const openTags: OpenTag[] = [];
   let i = 0;
@@ -122,11 +122,13 @@ export function repairPartial(input: string, options: { implicitClose?: boolean 
     closeOrDrop(openTags.pop()!);
   }
 
-  const trimmed = dropIncompleteJsLine(out);
-  if (trimmed !== out) {
-    diagnostics.push({ code: "unclosed_block", message: "dropped incomplete JS statement" });
-    incomplete = true;
-    out = trimmed;
+  if (options.streaming !== false) {
+    const trimmed = dropIncompleteJsLine(out);
+    if (trimmed !== out) {
+      diagnostics.push({ code: "unclosed_block", message: "dropped incomplete JS statement" });
+      incomplete = true;
+      out = trimmed;
+    }
   }
 
   return { source: out, diagnostics, incomplete };
@@ -188,10 +190,12 @@ export function isInsideIncompleteTag(source: string): boolean {
 }
 
 function dropIncompleteJsLine(source: string): string {
+  if (source.endsWith("\n")) return source;
   const lastBreak = source.lastIndexOf("\n");
   const lastLine = lastBreak >= 0 ? source.slice(lastBreak + 1) : source;
   if (!/^(const|let|var)\b/.test(lastLine.trim())) return source;
-  if (isCompleteJsStatement(lastLine.trim())) return source;
+  // A JS declaration at EOF without a trailing newline may still be streaming
+  // (e.g. `const [n, setN] = useS` is valid JS syntax but throws ReferenceError at runtime).
   return lastBreak >= 0 ? source.slice(0, lastBreak + 1) : "";
 }
 

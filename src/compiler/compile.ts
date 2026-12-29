@@ -109,6 +109,10 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
           diagnostics.push({ code: "invalid_literal", message: `${node.tag}.${name}` });
           continue;
         }
+        if (spec.values?.length && typeof value.value === "string" && !spec.values.includes(value.value)) {
+          diagnostics.push({ code: "invalid_enum", message: `${node.tag}.${name}=${value.value}` });
+          continue;
+        }
         propParts.push(`${JSON.stringify(name)}: ${JSON.stringify(value.value)}`);
       } else {
         propParts.push(`${JSON.stringify(name)}: __dilSafe(() => (${rewriteExpr(value.code)}), undefined)`);
