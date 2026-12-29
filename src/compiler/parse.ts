@@ -29,6 +29,8 @@ class Parser {
   parseNodes(stop: () => boolean): Node[] {
     const nodes: Node[] = [];
     while (!this.eof() && !stop()) {
+      this.skipBlankKeepNewlines();
+      if (this.eof() || stop()) break;
       if (this.startsWith("{/if}") || this.startsWith("{/each}") || this.startsWith("{:else")) break;
       if (this.startsWith("</")) break;
       const node = this.parseOne();
@@ -42,6 +44,7 @@ class Parser {
   parseOne(): Node | Node[] | null {
     this.skipBlankKeepNewlines();
     if (this.eof()) return null;
+    if (this.startsWith("{/if}") || this.startsWith("{/each}") || this.startsWith("{:else") || this.startsWith("</")) return null;
     if (this.startsWith("{@body")) return this.parseBody();
     if (this.startsWith("{#if")) return this.parseIf();
     if (this.startsWith("{#each")) return this.parseEach();
@@ -251,9 +254,16 @@ class Parser {
   }
 
   skipBlankKeepNewlines() {
-    while (!this.eof() && (this.src[this.i] === " " || this.src[this.i] === "\t" || this.src[this.i] === "\r")) this.i += 1;
-    while (this.src[this.i] === "\n" && this.src[this.i + 1] === "\n") this.i += 1;
-    if (this.src[this.i] === "\n" && this.looksAheadStructural()) this.i += 1;
+    while (!this.eof()) {
+      const before = this.i;
+      while (!this.eof() && (this.src[this.i] === " " || this.src[this.i] === "\t" || this.src[this.i] === "\r")) this.i += 1;
+      while (this.src[this.i] === "\n" && this.src[this.i + 1] === "\n") this.i += 1;
+      if (this.src[this.i] === "\n" && this.looksAheadStructural()) {
+        this.i += 1;
+        while (!this.eof() && (this.src[this.i] === " " || this.src[this.i] === "\t" || this.src[this.i] === "\r")) this.i += 1;
+      }
+      if (this.i === before) break;
+    }
   }
 
   looksAheadStructural(): boolean {

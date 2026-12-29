@@ -179,15 +179,14 @@ function rewriteExpr(code: string): string {
 }
 
 function injectStateKey(code: string, nextAnon: () => string): string {
+  const m = code.match(/^(\s*(?:const|let|var)\s+\[\s*([A-Za-z_][\w]*)\s*,\s*([A-Za-z_][\w]*)\s*\]\s*=\s*)DIL\.useState\(([\s\S]+)\)\s*;?\s*$/);
+  if (m) {
+    const [, lhs, name, setter, inner] = m;
+    if (/,\s*\{\s*key\s*:/.test(inner)) return code;
+    return `${lhs}DIL.useState(${inner.trim()}, { key: ${JSON.stringify(name)} })`;
+  }
   return code.replace(
-    /(const|let|var)\s+\[?\s*([A-Za-z_][\w]*)?[^\n=]*=\s*DIL\.useState\(([\s\S]*?)\)(?!\s*,\s*\{)/g,
-    (full, kind, name, args) => {
-      const key = name || nextAnon();
-      const trimmed = String(args).trim();
-      return `${kind} [${name ?? "state"}, set${capitalize(name ?? "State")}] = DIL.useState(${trimmed}, { key: ${JSON.stringify(key)} })`;
-    },
-  ).replace(
-    /DIL\.useState\(([\s\S]*?)\)(?!\s*,\s*\{)/g,
+    /DIL\.useState\(([^)]*)\)(?!\s*,\s*\{)/g,
     (full, args) => {
       if (full.includes("{ key:")) return full;
       return `DIL.useState(${String(args).trim()}, { key: ${JSON.stringify(nextAnon())} })`;

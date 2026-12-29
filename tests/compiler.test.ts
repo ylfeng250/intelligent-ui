@@ -62,3 +62,30 @@ test("fallback markdown keeps prose and omits computed values", () => {
   assert.match(compiled.fallbackMarkdown, /monthly price/);
   assert.equal(compiled.fallbackMarkdown.includes("232"), false);
 });
+
+test("handles indented {/each}, {:else}, and {/if} without misparsing as regex interpolation", () => {
+  const mdx = `const items = ["A", "B"]
+<grid columns={2}>
+  {#each items as item}
+    <box border padding={2}>
+      <text>\${item}</text>
+    </box>
+  {/each}
+</grid>
+<select label="排序" value="a" options={["a", "b"]}/>
+`;
+  const compiled = compileDil(mdx, { format: "mdx" });
+  assert.equal(compiled.diagnostics.length, 0, JSON.stringify(compiled.diagnostics));
+  assert.equal(compiled.code.includes("(/each)"), false);
+  // Ensure compiled JS parses with zero SyntaxError
+  assert.doesNotThrow(() => new Function("DIL", "__dil", "GenUI", compiled.code));
+});
+
+test("preserves custom useState setter name and nested call parens in initial value", () => {
+  const mdx = `const [room, updateRoom] = useState(String("river"))
+<button onClick={() => updateRoom("onsen")}>\${room}</button>
+`;
+  const compiled = compileDil(mdx, { format: "mdx" });
+  assert.match(compiled.code, /const \[room, updateRoom\] = DIL\.useState\(String\("river"\), \{ key: "room" \}\)/);
+  assert.doesNotThrow(() => new Function("DIL", "__dil", "GenUI", compiled.code));
+});

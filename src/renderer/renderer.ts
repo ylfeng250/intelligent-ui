@@ -602,15 +602,25 @@ export class NativeRenderer {
   }
 
   private paintSelect(rec: NodeRec) {
+    let field = rec.el.querySelector<HTMLElement>(".dil-field");
     let select = rec.el.querySelector<HTMLSelectElement>("select.dil-select");
-    if (!select) {
+    if (!field || !select) {
       rec.el.replaceChildren();
+      field = document.createElement("label");
+      field.className = "dil-field";
+      const labelEl = document.createElement("span");
+      labelEl.className = "dil-field-label";
       select = document.createElement("select");
       select.className = "dil-select";
       select.dataset.testid = "dil-select";
       select.addEventListener("change", () => this.emit(rec.props.onChange, [select!.value]));
-      rec.el.append(select);
+      field.append(labelEl, select);
+      rec.el.append(field);
     }
+    const labelEl = field.querySelector<HTMLElement>(".dil-field-label")!;
+    const labelText = rec.props.label ? String(rec.props.label) : "";
+    labelEl.textContent = labelText;
+    labelEl.hidden = !labelText;
     const rawOptions = Array.isArray(rec.props.options) ? rec.props.options : [];
     const normalized = rawOptions.map((item) => {
       if (item && typeof item === "object" && "value" in (item as Record<string, unknown>)) {

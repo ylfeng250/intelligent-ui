@@ -267,11 +267,12 @@ export const CATALOG: ComponentCatalog = {
       value: any("当前选中项的 value"),
       onChange: fn("选择变更回调 (val: string) => void"),
       options: any("选项数组：string[] 或 { label, value }[]"),
+      label: str("下拉框上方标签文案"),
     },
     void: true,
     category: "input",
     description: "下拉选择器，常用于列表排序或规格选择。",
-    example: `<select value={sort} onChange={setSort} options={[{ label: "综合推荐", value: "rec" }]}/>`,
+    example: `<select label="排序" value={sort} onChange={setSort} options={[{ label: "综合推荐", value: "rec" }]}/>`,
   },
   form: {
     props: { onSubmit: fn("提交回调") },
