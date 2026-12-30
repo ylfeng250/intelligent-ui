@@ -31,7 +31,8 @@
     "docs",
     "examples",
     "LICENSE",
-    "README.md"
+    "README.md",
+    "README.zh-CN.md"
   ],
   "bin": {
     "intelligent-ui": "./bin/intelligent-ui.mjs"
