@@ -1202,6 +1202,35 @@ const bearing = Math.round(270 + 30 * Math.sin(((day - 80) / 365) * Math.PI * 2)
 `,
   },
   {
+    id: "mdx-custom-components",
+    title: "自定义组件接入",
+    group: "demo",
+    format: "mdx",
+    prompt: "演示业务自定义优惠券组件 CouponTicket 和嵌套容器 BrandCallout。",
+    description: "extendCatalog + lifecycle（mount/update/unmount + childrenSlot）双向联动 MDX 状态。",
+    dil: `## 业务自定义组件演示
+
+下面这张卡片里，\`CouponTicket\`（领券票据）和 \`BrandCallout\`（带子插槽的高亮容器）都是宿主通过 \`extendCatalog\` + \`components\` 注册的业务组件，与标准组件无缝混排并共享本地 \`useState\`。
+
+const [qty, setQty] = useState(1)
+const [coupon, setCoupon] = useState(false)
+const subtotal = qty * 1299
+const finalPrice = Math.max(0, subtotal - (coupon ? 150 : 0))
+
+<card title="Pro Studio 无线麦克风" subtitle="自定义组件 + 内置组件混排">
+  <slider min={1} max={5} value={qty} onChange={setQty} label="购买数量"/>
+  <CouponTicket code="IUI2026" discount={150} applied={coupon} onToggle={() => setCoupon(!coupon)}/>
+  <BrandCallout title="实时结算提示">
+    <row justify="between" align="baseline">
+      <text tone="muted">应付金额（共 \${qty} 件）</text>
+      <title size="xl">¥\${finalPrice}</title>
+    </row>
+    <caption>点击上方自定义 CouponTicket，将直接通过 ctx.emit 更新 MDX 里的 coupon 状态，0 次模型调用。</caption>
+  </BrandCallout>
+</card>
+`,
+  },
+  {
     id: "mdx-stream",
     title: "边流边交互",
     group: "demo",

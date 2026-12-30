@@ -408,6 +408,13 @@ export function headingSize(level: number): string {
   return "md";
 }
 
+export function defineComponent<TName extends string>(
+  name: TName,
+  schema: ComponentSchema,
+): Record<TName, ComponentSchema> {
+  return { [name]: schema } as Record<TName, ComponentSchema>;
+}
+
 export function defineCatalog(components: Record<string, ComponentSchema>): ComponentCatalog {
   return { ...components };
 }

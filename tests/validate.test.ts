@@ -11,6 +11,7 @@ import {
   validateMdx,
 } from "../src/sdk/validate.ts";
 import { SCENARIOS } from "../src/mock/scenarios.ts";
+import { DEMO_CATALOG } from "../src/app/custom-components.ts";
 
 const CLI = resolve("bin/intelligent-ui.mjs");
 
@@ -160,7 +161,7 @@ test("all non-edge demo scenarios pass compileDil without invalid_enum diagnosti
   const demoScenarios = SCENARIOS.filter((s) => s.group !== "edge");
   assert.ok(demoScenarios.length >= 10);
   for (const s of demoScenarios) {
-    const compiled = compileDil(s.dil, { format: s.format ?? "dil", bindings: s.bindings ?? {} });
+    const compiled = compileDil(s.dil, { format: s.format ?? "dil", bindings: s.bindings ?? {}, catalog: DEMO_CATALOG });
     const badEnums = compiled.diagnostics.filter((d) => d.code === "invalid_enum");
     assert.deepEqual(badEnums, [], `Scenario ${s.id} has invalid_enum: ${JSON.stringify(badEnums)}`);
   }

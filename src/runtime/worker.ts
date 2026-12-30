@@ -24,9 +24,11 @@ self.onmessage = (event: MessageEvent) => {
     const ok = runtime.load(msg.code, msg.constants, msg.appData);
     self.postMessage({ type: "loaded", ok, seq: msg.seq });
     self.postMessage({ type: "state", state: runtime.getState(), seq: msg.seq });
+  } else if (msg.type === "setCatalog") {
+    runtime.setCatalog(msg.catalog);
   } else if (msg.type === "loadMdx") {
     currentSeq = msg.seq ?? 0;
-    const ok = runtime.loadMdx(msg.source, msg.appData);
+    const ok = runtime.loadMdx(msg.source, msg.appData, msg.catalog);
     self.postMessage({ type: "loaded", ok, seq: msg.seq });
     self.postMessage({ type: "state", state: runtime.getState(), seq: msg.seq });
   } else if (msg.type === "data") {

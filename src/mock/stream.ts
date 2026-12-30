@@ -1,3 +1,4 @@
+import { DEMO_CATALOG } from "../app/custom-components.ts";
 import { compileDil, prepareMdx, programFingerprint } from "../compiler/index.ts";
 import { isInsideIncompleteTag } from "../compiler/repair.ts";
 import type { CompiledProgram, DemoScenarioCitation, StreamEvent, UpdateKind } from "../shared/types.ts";
@@ -141,6 +142,7 @@ export async function* streamScenario(
       bindings: liveBindings,
       componentResults: {},
       format: scenario.format ?? "dil",
+      catalog: DEMO_CATALOG,
     });
     const compileMs = performance.now() - t0;
     stats.compileMs.push(compileMs);
@@ -225,6 +227,7 @@ export async function* streamScenario(
     compiled: compileDil(source, {
       bindings: liveBindings,
       format: scenario.format ?? "dil",
+      catalog: DEMO_CATALOG,
       componentResults: Object.fromEntries(
         Object.entries(scenario.images ?? {}).map(([id, image]) => [
           id,
@@ -252,7 +255,7 @@ async function* streamMdx(
     emitted = nextLen;
     const partial = source.slice(0, emitted);
     const t0 = performance.now();
-    const prepared = prepareMdx(partial, { bindings: scenario.bindings });
+    const prepared = prepareMdx(partial, { bindings: scenario.bindings, catalog: DEMO_CATALOG });
     const repairMs = performance.now() - t0;
     stats.compileMs.push(repairMs);
 

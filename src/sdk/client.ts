@@ -1,6 +1,12 @@
-import { NativeRenderer, type CustomComponentRenderer } from "../renderer/renderer.ts";
+import {
+  NativeRenderer,
+  type CustomComponentContext,
+  type CustomComponentLifecycle,
+  type CustomComponentMountResult,
+  type CustomComponentRenderer,
+} from "../renderer/renderer.ts";
 import { RuntimeHost } from "../runtime/host.ts";
-import type { AppData, CompiledProgram, StreamEvent, UIOp } from "../shared/types.ts";
+import type { AppData, CompiledProgram, ComponentCatalog, StreamEvent, UIOp } from "../shared/types.ts";
 import { emptyAppData } from "../shared/types.ts";
 
 export type IntelligentUIAction =
@@ -35,6 +41,8 @@ export type SurfaceOptions = {
   container: HTMLElement;
   /** Stable block/message ID (used for view-state persistence & genui_state_snapshots) */
   messageId: string;
+  /** Optional extended catalog (required when using custom components with `wireMode: "mdx"`) */
+  catalog?: ComponentCatalog;
   /** Optional custom or overridden component renderers */
   components?: Record<string, CustomComponentRenderer>;
   /** Optional state persistence adapter (localStorage, HTTP /api/view-state, or custom DB) */
@@ -116,6 +124,7 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
       },
     },
     options.timeoutMs ?? 800,
+    options.catalog,
   );
 
   const pushEvent = (event: IncomingStreamEvent) => {
@@ -282,5 +291,12 @@ export function createHttpStateAdapter(endpoint = "/api/view-state", fallbackPre
   };
 }
 
-export { NativeRenderer, type CustomComponentContext, type CustomComponentRenderer, type NativeRendererOptions } from "../renderer/renderer.ts";
+export {
+  NativeRenderer,
+  type CustomComponentContext,
+  type CustomComponentLifecycle,
+  type CustomComponentMountResult,
+  type CustomComponentRenderer,
+  type NativeRendererOptions,
+} from "../renderer/renderer.ts";
 export { RuntimeHost, type HostHandlers } from "../runtime/host.ts";

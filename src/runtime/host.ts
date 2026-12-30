@@ -1,4 +1,4 @@
-import type { AppData, UIOp } from "../shared/types.ts";
+import type { AppData, ComponentCatalog, UIOp } from "../shared/types.ts";
 
 type HostPayload =
   | { mode: "js"; code: string; constants: Record<string, string>; appData: AppData }
@@ -17,21 +17,31 @@ export class RuntimeHost {
   private watchdog: number | null = null;
   private lastGood: HostPayload | null = null;
   private lastState: Record<string, unknown> = {};
+  private catalog?: ComponentCatalog;
   private seq = 0;
   private inflight = new Map<number, HostPayload>();
 
   handlers: HostHandlers;
   timeoutMs: number;
 
-  constructor(handlers: HostHandlers, timeoutMs = 800) {
+  constructor(handlers: HostHandlers, timeoutMs = 800, catalog?: ComponentCatalog) {
     this.handlers = handlers;
     this.timeoutMs = timeoutMs;
+    this.catalog = catalog;
     this.spawn();
+  }
+
+  setCatalog(catalog?: ComponentCatalog) {
+    this.catalog = catalog;
+    if (catalog) this.worker?.postMessage({ type: "setCatalog", catalog });
   }
 
   private spawn() {
     this.worker?.terminate();
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    if (this.catalog) {
+      this.worker.postMessage({ type: "setCatalog", catalog: this.catalog });
+    }
     this.worker.onmessage = (event) => {
       const msg = event.data;
       if (msg.type === "loaded" && msg.ok && msg.seq != null) {
@@ -68,7 +78,7 @@ export class RuntimeHost {
     const seq = ++this.seq;
     this.inflight.set(seq, this.pending);
     this.armWatchdog();
-    this.worker?.postMessage({ type: "loadMdx", source, appData, seq });
+    this.worker?.postMessage({ type: "loadMdx", source, appData, catalog: this.catalog, seq });
   }
 
   updateData(constants: Record<string, string>, appData: AppData) {

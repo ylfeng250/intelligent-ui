@@ -4,6 +4,14 @@ All notable changes to **Intelligent UI** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-30
+
+### Added
+- Standalone, zero-dependency default SDK stylesheet exported at `intelligent-ui/styles.css` (`src/sdk/styles.css`) featuring a modern `--iui-*` design token system, built-in dark theme (`data-iui-theme="dark"`), accent presets (`emerald`, `violet`, `amber`, `rose`), custom-styled range sliders, tabular numbers, shimmer skeletons, and refreshed playground Light/Dark UI.
+- Full custom component lifecycle in `NativeRenderer` (`mount` / `update` / `unmount`), `childrenSlot` support for wrapping nested MDX children, zero-prop custom component mounting, and recursive subtree cleanup on `REMOVE` / `reset` / `destroy`.
+- `defineComponent()` helper in `intelligent-ui/catalog` and `SurfaceOptions.catalog` propagation into the Web Worker runtime so custom components work seamlessly in both `wireMode: "compile"` and `wireMode: "mdx"`.
+- Live custom-component playground scenario (`mdx-custom-components` with `CouponTicket` & `BrandCallout`), runnable React/DOM/override example (`examples/custom-component.tsx`), and bilingual theming & custom-component guides (`docs/custom-components.md`, `docs/custom-components.zh-CN.md`).
+
 ## [0.3.1] - 2026-12-30
 
 ### Added

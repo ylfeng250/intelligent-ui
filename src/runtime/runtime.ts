@@ -1,4 +1,4 @@
-import type { AppData, UIOp } from "../shared/types.ts";
+import type { AppData, ComponentCatalog, UIOp } from "../shared/types.ts";
 import { emptyAppData } from "../shared/types.ts";
 import { evaluateMdx } from "./mdx-eval.ts";
 
@@ -28,6 +28,7 @@ export function createRuntime(hooks: RuntimeHooks) {
   const setters = new Map<string, (value: unknown) => void>();
   let constants: Record<string, string> = {};
   let appData: AppData = emptyAppData();
+  let activeCatalog: ComponentCatalog | undefined;
   let lastProgram = "";
   let lastMdx = "";
   let mode: "js" | "mdx" = "js";
@@ -232,6 +233,7 @@ export function createRuntime(hooks: RuntimeHooks) {
           return DIL.useState(initial, { key }) as [unknown, (value: unknown) => void];
         },
         GenUI,
+        catalog: activeCatalog,
       });
       return commitTree();
     } catch (error) {
@@ -271,8 +273,12 @@ export function createRuntime(hooks: RuntimeHooks) {
       if (ok) lastProgram = code;
       return ok;
     },
-    loadMdx(source: string, nextAppData: AppData) {
+    setCatalog(catalog?: ComponentCatalog) {
+      activeCatalog = catalog;
+    },
+    loadMdx(source: string, nextAppData: AppData, catalog?: ComponentCatalog) {
       mode = "mdx";
+      if (catalog) activeCatalog = catalog;
       appData = nextAppData ?? emptyAppData();
       const ok = executeMdx(source);
       if (ok) lastMdx = source;

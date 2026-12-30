@@ -1,4 +1,5 @@
 import type http from "node:http";
+import { DEMO_CATALOG } from "../src/app/custom-components.ts";
 import { compileDil } from "../src/compiler/index.ts";
 import { SCENARIOS, getScenario } from "../src/mock/scenarios.ts";
 import { streamScenario } from "../src/mock/stream.ts";
@@ -43,6 +44,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
       if (call.bindAs && call.data !== undefined) mergedBindings[call.bindAs] = call.data;
     }
     const prompt = buildSystemPrompt({
+      catalog: DEMO_CATALOG,
       format,
       dataBindings: Object.keys(mergedBindings).length ? mergedBindings : undefined,
       allowAppBlock: true,
@@ -59,6 +61,7 @@ export async function handleApi(req: http.IncomingMessage, res: http.ServerRespo
     const compiled = compileDil(parsed.source ?? scenario?.dil ?? "", {
       bindings: scenario?.bindings,
       format: scenario?.format ?? "dil",
+      catalog: DEMO_CATALOG,
     });
     json(res, compiled);
     return true;

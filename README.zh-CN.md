@@ -18,6 +18,7 @@ Google A2UI 严格超集目录 · Schema 驱动提示词编译器 · 流式半�
   <a href="./README.md">English</a> · <strong>简体中文</strong> ·
   <a href="https://ui.hopev5.com">在线体验</a> ·
   <a href="./docs/syntax.zh-CN.md">语法规范</a> ·
+  <a href="./docs/custom-components.zh-CN.md">默认主题与自定义组件</a> ·
   <a href="./docs/architecture.md">架构边界</a> ·
   <a href="./CHANGELOG.md">更新日志</a>
 </p>
@@ -170,9 +171,12 @@ for (const tail of await compiler.finish()) {
 
 纯文本流可直接用 `toSseResponse(createIntelligentUIStream(textAsyncIterable, options))`。完整示例见 [`examples/openai-server.ts`](./examples/openai-server.ts)。
 
-### 二、前端 SDK 接入（原位替代 Markdown 渲染器）
+### 二、前端 SDK 接入与默认主题（原位替代 Markdown 渲染器）
+
+只需一行引入零依赖默认样式表 `intelligent-ui/styles.css`（原生支持 `data-iui-theme="dark"` 深色模式、`data-iui-accent` 主色预设及 `--iui-*` 变量定制）：
 
 ```ts
+import "intelligent-ui/styles.css";
 import {
   createIntelligentUIConversation,
   createHttpStateAdapter,
@@ -184,10 +188,21 @@ const conversation = createIntelligentUIConversation();
 const surface = conversation.mount({
   container: document.querySelector("#assistant-text-part")!,
   messageId: "msg_001",
+  catalog, // 使用 wireMode: "mdx" 时传入扩展目录
   stateAdapter: createHttpStateAdapter("/api/view-state"),
   components: {
-    CouponTag({ el, props }) {
-      el.textContent = `优惠码 ${props.code} · 减 ¥${props.discount}`;
+    // 完整 mount / update / unmount 生命周期（容器组件可返回 childrenSlot）
+    CouponTag: {
+      mount(ctx) {
+        const btn = document.createElement("button");
+        btn.className = "dil-btn";
+        btn.addEventListener("click", () => ctx.emit(ctx.props.onToggle, []));
+        ctx.el.append(btn);
+      },
+      update(ctx) {
+        ctx.el.querySelector("button")!.textContent =
+          `优惠码 ${ctx.props.code} · 减 ¥${ctx.props.discount}`;
+      },
     },
   },
   onAction(action) {
@@ -203,7 +218,7 @@ await surface.hydrate();
 surface.pushEvent(uiPatch);
 ```
 
-React 封装示例见 [`examples/react-client.tsx`](./examples/react-client.tsx)。
+完整主题定制、React/ECharts 桥接、`childrenSlot` 与内置组件覆写方案见 **[默认主题与自定义组件指南](./docs/custom-components.zh-CN.md)** 与 [`examples/custom-component.tsx`](./examples/custom-component.tsx)；React 封装示例见 [`examples/react-client.tsx`](./examples/react-client.tsx)。
 
 ### 三、静态校验、自动修复与 CLI
 

@@ -1,4 +1,5 @@
 import { DemoAgentTraceView, type DemoCitation, type DemoToolTrace } from "./agent-trace.ts";
+import { DEMO_CATALOG, DEMO_CUSTOM_COMPONENTS } from "./custom-components.ts";
 import { NativeRenderer } from "../renderer/renderer.ts";
 import { RuntimeHost } from "../runtime/host.ts";
 import type { AppData, CompiledProgram, StreamEvent, UIOp } from "../shared/types.ts";
@@ -30,8 +31,11 @@ app.innerHTML = `
     <div id="backdrop" class="backdrop" hidden></div>
     <aside class="sidebar" id="sidebar">
       <div class="brand">
-        <strong>Intelligent UI</strong>
-        <span>开源复现 · Mock 流式</span>
+        <div class="brand-row">
+          <strong>Intelligent UI</strong>
+          <button type="button" id="theme-toggle" class="theme-toggle" title="切换浅色/深色主题">深色</button>
+        </div>
+        <span>Interactive MDX Engine</span>
       </div>
       <div class="scheme-switch">
         <button id="scheme-dil" class="active" data-scheme="dil" data-testid="scheme-dil">方案一 DIL</button>
@@ -98,6 +102,22 @@ const speedEl = document.querySelector<HTMLSelectElement>("#speed")!;
 const promptToolsEl = document.querySelector<HTMLElement>("#prompt-tools")!;
 const copyPromptBtn = document.querySelector<HTMLButtonElement>("#copy-prompt")!;
 const toastEl = document.querySelector<HTMLElement>("#toast")!;
+const themeToggleBtn = document.querySelector<HTMLButtonElement>("#theme-toggle")!;
+
+function applyTheme(next: "light" | "dark") {
+  document.documentElement.dataset.iuiTheme = next;
+  themeToggleBtn.textContent = next === "dark" ? "浅色" : "深色";
+  try {
+    localStorage.setItem("iui:demo-theme", next);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+applyTheme((localStorage.getItem("iui:demo-theme") === "dark" ? "dark" : "light"));
+themeToggleBtn.addEventListener("click", () => {
+  applyTheme(document.documentElement.dataset.iuiTheme === "dark" ? "light" : "dark");
+});
 let toastTimer: number | null = null;
 let systemPromptCache = "";
 let currentViewState: Record<string, unknown> = {};
@@ -207,46 +227,54 @@ async function startScenario(id: string, userText?: string) {
   thread.append(assistant);
 
   traceRenderer = new DemoAgentTraceView({ thinkingHost, toolsHost, citationsHost });
-  renderer = new NativeRenderer(surface, (fnId, args) => {
-    perf.interactions += 1;
-    host?.dispatch(fnId, args);
-    paintInspector();
-  });
+  renderer = new NativeRenderer(
+    surface,
+    (fnId, args) => {
+      perf.interactions += 1;
+      host?.dispatch(fnId, args);
+      paintInspector();
+    },
+    { components: DEMO_CUSTOM_COMPONENTS },
+  );
 
   const saved = await loadViewState(id);
   restored = Object.keys(saved).length > 0;
-  host = new RuntimeHost({
-    onOps(ops, meta) {
-      opsLog.push(...ops);
-      if (opsLog.length > 400) opsLog = opsLog.slice(-400);
-      perf.renderMs.push(meta.renderMs);
-      perf.opCounts.push(meta.opCount);
-      renderer?.apply(ops);
-      paintInspector();
+  host = new RuntimeHost(
+    {
+      onOps(ops, meta) {
+        opsLog.push(...ops);
+        if (opsLog.length > 400) opsLog = opsLog.slice(-400);
+        perf.renderMs.push(meta.renderMs);
+        perf.opCounts.push(meta.opCount);
+        renderer?.apply(ops);
+        paintInspector();
+      },
+      onState(state) {
+        currentViewState = state;
+        if (Object.keys(state).length && (perf.interactions > 0 || restored)) saveViewState(id, state);
+      },
+      onAction(name, payload) {
+        if (name === "copy") {
+          navigator.clipboard?.writeText(String(payload)).catch(() => undefined);
+          showToast(`已复制：${String(payload)}`);
+        }
+        if (name === "issueNewTurn") startScenario(currentId, String(payload));
+        if (name === "openUrl") window.open(String(payload), "_blank", "noopener");
+      },
+      onError(message) {
+        const note = document.createElement("div");
+        note.className = "runtime-error";
+        note.dataset.testid = "runtime-error";
+        note.textContent = message;
+        assistant.append(note);
+      },
+      onRecover() {
+        renderer?.reset();
+      },
     },
-    onState(state) {
-      currentViewState = state;
-      if (Object.keys(state).length && (perf.interactions > 0 || restored)) saveViewState(id, state);
-    },
-    onAction(name, payload) {
-      if (name === "copy") {
-        navigator.clipboard?.writeText(String(payload)).catch(() => undefined);
-        showToast(`已复制：${String(payload)}`);
-      }
-      if (name === "issueNewTurn") startScenario(currentId, String(payload));
-      if (name === "openUrl") window.open(String(payload), "_blank", "noopener");
-    },
-    onError(message) {
-      const note = document.createElement("div");
-      note.className = "runtime-error";
-      note.dataset.testid = "runtime-error";
-      note.textContent = message;
-      assistant.append(note);
-    },
-    onRecover() {
-      renderer?.reset();
-    },
-  });
+    800,
+    DEMO_CATALOG,
+  );
 
   const flag = document.querySelector<HTMLElement>("#restore-flag");
   if (flag) flag.hidden = !restored;

@@ -5,6 +5,9 @@ type NodeRec = {
   type: string;
   el: HTMLElement;
   props: Record<string, unknown>;
+  mounted?: boolean;
+  childrenSlot?: HTMLElement;
+  cleanups?: Array<() => void>;
 };
 
 export type CustomComponentContext = {
@@ -13,10 +16,33 @@ export type CustomComponentContext = {
   el: HTMLElement;
   props: Record<string, unknown>;
   appData: AppData | null;
+  /** True on the first paint of this node; false on subsequent prop/appData updates */
+  isFirstRender: boolean;
+  /** Container slot where nested MDX children are inserted (when returned from `mount`) */
+  childrenSlot: HTMLElement | null;
+  /** Dispatch a sandbox event handler prop (e.g. `ctx.emit(ctx.props.onApply, [code])`) */
   emit: (handler: unknown, args?: unknown[]) => void;
+  /** Register a teardown callback run automatically when the node is removed or surface destroyed */
+  onCleanup: (fn: () => void) => void;
 };
 
-export type CustomComponentRenderer = (ctx: CustomComponentContext) => void;
+export type CustomComponentMountResult =
+  | { childrenSlot?: HTMLElement; cleanup?: () => void }
+  | (() => void)
+  | void;
+
+export type CustomComponentLifecycle = {
+  /** Runs once when the component first mounts. Return `{ childrenSlot }` to host nested MDX children. */
+  mount?: (ctx: CustomComponentContext) => CustomComponentMountResult;
+  /** Runs after `mount` and on every subsequent prop/appData update (update DOM in place). */
+  update?: (ctx: CustomComponentContext) => void;
+  /** Runs when the node is removed (e.g. `{#if}` toggles off) or when the surface resets/destroys. */
+  unmount?: (ctx: CustomComponentContext) => void;
+};
+
+export type CustomComponentRenderer =
+  | ((ctx: CustomComponentContext) => (() => void) | void)
+  | CustomComponentLifecycle;
 
 export type NativeRendererOptions = {
   /** Register custom components or override built-in ones */
@@ -64,7 +90,7 @@ export class NativeRenderer {
   }
 
   renderFallbackMarkdown(markdown: string) {
-    this.nodes.clear();
+    this.unmountAll();
     this.appBlockFrames.clear();
     this.root.replaceChildren();
     const box = document.createElement("div");
@@ -84,21 +110,28 @@ export class NativeRenderer {
     this.appData = appData;
     for (const rec of this.nodes.values()) {
       if (rec.type === "AsyncImage") this.paintAsyncImage(rec);
+      else if (this.customRenderers[rec.type] && rec.mounted) this.paintCustom(rec);
     }
   }
 
   reset() {
-    this.nodes.clear();
+    this.unmountAll();
     this.root.replaceChildren();
   }
 
   apply(ops: UIOp[]) {
+    const createdCustom: NodeRec[] = [];
     for (const op of ops) {
-      if (op.op === "CREATE") this.create(op.id, op.type, op.text);
-      else if (op.op === "SET") this.set(op.id, op.props);
+      if (op.op === "CREATE") {
+        const rec = this.create(op.id, op.type, op.text);
+        if (this.customRenderers[op.type]) createdCustom.push(rec);
+      } else if (op.op === "SET") this.set(op.id, op.props);
       else if (op.op === "PLACE") this.place(op.id, op.parent, op.index);
       else if (op.op === "REMOVE") this.remove(op.id);
       else if (op.op === "TEXT") this.setText(op.id, op.text);
+    }
+    for (const rec of createdCustom) {
+      if (!rec.mounted && this.nodes.has(rec.id)) this.paintCustom(rec);
     }
     this.syncButtons();
   }
@@ -145,7 +178,9 @@ export class NativeRenderer {
       el.append(head, body);
     }
     if (type !== "fragment" && type !== "modal") el.classList.add("dil-enter");
-    this.nodes.set(id, { id, type, el, props: {} });
+    const rec: NodeRec = { id, type, el, props: {} };
+    this.nodes.set(id, rec);
+    return rec;
   }
 
   private set(id: number, props: Record<string, unknown>) {
@@ -159,8 +194,13 @@ export class NativeRenderer {
     const rec = this.nodes.get(id);
     if (!rec) return;
     const parentRec = parent === 0 ? null : this.nodes.get(parent) ?? null;
+    if (parentRec && this.customRenderers[parentRec.type] && !parentRec.mounted) {
+      this.paintCustom(parentRec);
+    }
     let parentEl: HTMLElement | undefined = parent === 0 ? this.root : parentRec?.el;
-    if (parentRec?.type === "modal") {
+    if (parentRec?.childrenSlot) {
+      parentEl = parentRec.childrenSlot;
+    } else if (parentRec?.type === "modal") {
       parentEl = parentRec.el.querySelector<HTMLElement>(".dil-modal-body") ?? parentRec.el;
     } else if (parentRec?.type === "card") {
       parentEl = parentRec.el.querySelector<HTMLElement>(".dil-card-body") ?? parentRec.el;
@@ -173,8 +213,96 @@ export class NativeRenderer {
   private remove(id: number) {
     const rec = this.nodes.get(id);
     if (!rec) return;
+    const toRemove: NodeRec[] = [];
+    for (const candidate of this.nodes.values()) {
+      if (candidate.id === id || rec.el.contains(candidate.el)) {
+        toRemove.push(candidate);
+      }
+    }
+    for (const node of toRemove) {
+      this.unmountNode(node);
+      this.nodes.delete(node.id);
+    }
     rec.el.remove();
-    this.nodes.delete(id);
+  }
+
+  private unmountAll() {
+    for (const node of this.nodes.values()) {
+      this.unmountNode(node);
+    }
+    this.nodes.clear();
+  }
+
+  private unmountNode(rec: NodeRec) {
+    const custom = this.customRenderers[rec.type];
+    if (custom && typeof custom === "object" && custom.unmount && rec.mounted) {
+      try {
+        custom.unmount(this.makeCustomContext(rec, false));
+      } catch {
+        // isolate custom unmount errors
+      }
+    }
+    if (rec.cleanups?.length) {
+      for (const fn of rec.cleanups) {
+        try {
+          fn();
+        } catch {
+          // isolate cleanup errors
+        }
+      }
+      rec.cleanups = [];
+    }
+    rec.mounted = false;
+    rec.childrenSlot = undefined;
+  }
+
+  private makeCustomContext(rec: NodeRec, isFirstRender: boolean): CustomComponentContext {
+    return {
+      id: rec.id,
+      type: rec.type,
+      el: rec.el,
+      props: rec.props,
+      appData: this.appData,
+      isFirstRender,
+      childrenSlot: rec.childrenSlot ?? null,
+      emit: (handler, args = []) => this.emit(handler, args),
+      onCleanup: (fn) => {
+        rec.cleanups ??= [];
+        rec.cleanups.push(fn);
+      },
+    };
+  }
+
+  private paintCustom(rec: NodeRec) {
+    const custom = this.customRenderers[rec.type];
+    if (!custom) return;
+    const isFirstRender = !rec.mounted;
+    if (typeof custom === "function") {
+      rec.mounted = true;
+      const cleanup = custom(this.makeCustomContext(rec, isFirstRender));
+      if (typeof cleanup === "function") {
+        rec.cleanups ??= [];
+        rec.cleanups.push(cleanup);
+      }
+      return;
+    }
+    if (isFirstRender) {
+      rec.mounted = true;
+      if (custom.mount) {
+        const res = custom.mount(this.makeCustomContext(rec, true));
+        if (typeof res === "function") {
+          rec.cleanups ??= [];
+          rec.cleanups.push(res);
+        } else if (res && typeof res === "object") {
+          if (res.childrenSlot) rec.childrenSlot = res.childrenSlot;
+          if (res.cleanup) {
+            rec.cleanups ??= [];
+            rec.cleanups.push(res.cleanup);
+          }
+        }
+      }
+    }
+    custom.update?.(this.makeCustomContext(rec, isFirstRender));
   }
 
   private setText(id: number, text: string) {
@@ -186,16 +314,8 @@ export class NativeRenderer {
 
   private paint(rec: NodeRec) {
     const { el, type, props } = rec;
-    const custom = this.customRenderers[type];
-    if (custom) {
-      custom({
-        id: rec.id,
-        type,
-        el,
-        props,
-        appData: this.appData,
-        emit: (handler, args = []) => this.emit(handler, args),
-      });
+    if (this.customRenderers[type]) {
+      this.paintCustom(rec);
       return;
     }
     if (type === "title") el.dataset.size = String(props.size ?? "md");
@@ -926,28 +1046,28 @@ function buildAppBlockSrcdoc(blockId: string, rawHtml: string): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
 <style>
   :root {
-    --viz-bg: #fffdf8;
-    --viz-panel: #f6f4ef;
-    --viz-text: #1f1b16;
-    --viz-muted: #6d645a;
-    --viz-border: #dfd6c7;
-    --viz-accent: #0f7a5a;
-    --viz-accent-soft: #e5f4ee;
+    --viz-bg: #ffffff;
+    --viz-panel: #f8fafc;
+    --viz-text: #0f172a;
+    --viz-muted: #64748b;
+    --viz-border: rgba(15, 23, 42, 0.12);
+    --viz-accent: #2563eb;
+    --viz-accent-soft: #eff6ff;
   }
   * { box-sizing: border-box; }
   html, body {
     margin: 0;
-    padding: 14px;
+    padding: 16px;
     background: var(--viz-bg);
     color: var(--viz-text);
-    font-family: "PingFang SC", "Hiragino Sans GB", ui-sans-serif, system-ui, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", ui-sans-serif, system-ui, sans-serif;
     font-size: 14px;
     line-height: 1.5;
   }
   button {
     font: inherit;
     cursor: pointer;
-    border-radius: 999px;
+    border-radius: 10px;
     border: 1px solid var(--viz-border);
     background: #fff;
     color: var(--viz-text);

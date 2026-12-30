@@ -18,6 +18,7 @@ A2UI-superset component catalog · Schema-driven MDX prompt compiler · Streamin
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="https://ui.hopev5.com">Live Demo</a> ·
   <a href="./docs/syntax.md">Syntax Reference</a> ·
+  <a href="./docs/custom-components.md">Theming & Custom Components</a> ·
   <a href="./docs/architecture.md">Architecture</a> ·
   <a href="./CHANGELOG.md">Changelog</a>
 </p>
@@ -171,9 +172,12 @@ for (const tail of await compiler.finish()) {
 
 For simple text-only streams, use `toSseResponse(createIntelligentUIStream(textAsyncIterable, options))`. See [`examples/openai-server.ts`](./examples/openai-server.ts) for a full runnable example.
 
-### 2. Client SDK Integration (Drop-In Markdown Replacement)
+### 2. Client SDK Integration & Default Theme (Drop-In Markdown Replacement)
+
+Import the zero-dependency default theme stylesheet once (`intelligent-ui/styles.css` — supports Light/Dark mode via `data-iui-theme="dark"`, accent presets via `data-iui-accent`, and `--iui-*` CSS tokens):
 
 ```ts
+import "intelligent-ui/styles.css";
 import {
   createIntelligentUIConversation,
   createHttpStateAdapter,
@@ -185,10 +189,21 @@ const conversation = createIntelligentUIConversation();
 const surface = conversation.mount({
   container: document.querySelector("#assistant-text-part")!,
   messageId: "msg_001",
+  catalog, // Pass extended catalog if using wireMode: "mdx"
   stateAdapter: createHttpStateAdapter("/api/view-state"),
   components: {
-    CouponTag({ el, props }) {
-      el.textContent = `Coupon ${props.code} · Save $${props.discount}`;
+    // Full mount / update / unmount lifecycle (+ childrenSlot for container components)
+    CouponTag: {
+      mount(ctx) {
+        const btn = document.createElement("button");
+        btn.className = "dil-btn";
+        btn.addEventListener("click", () => ctx.emit(ctx.props.onToggle, []));
+        ctx.el.append(btn);
+      },
+      update(ctx) {
+        ctx.el.querySelector("button")!.textContent =
+          `Coupon ${ctx.props.code} · Save $${ctx.props.discount}`;
+      },
     },
   },
   onAction(action) {
@@ -204,7 +219,7 @@ await surface.hydrate();
 surface.pushEvent(uiPatch);
 ```
 
-See [`examples/react-client.tsx`](./examples/react-client.tsx) for a React wrapper example.
+See [`docs/custom-components.md`](./docs/custom-components.md) and [`examples/custom-component.tsx`](./examples/custom-component.tsx) for theming, React/ECharts bridges, `childrenSlot`, and overriding built-in components. React wrapper example: [`examples/react-client.tsx`](./examples/react-client.tsx).
 
 ### 3. Static Validation, Auto-Fix & CLI
 
@@ -283,13 +298,16 @@ src/
 scripts/
   eval-benchmark.ts  # 12-brief live LLM benchmark suite
 docs/
-  architecture.md    # SDK vs. Host Agent responsibility boundary
-  syntax.md          # Complete MDX/DIL syntax, tokens, catalog & validation reference
-  syntax.zh-CN.md    # Syntax reference (Chinese)
-  images/            # Desktop & mobile preview screenshots
+  architecture.md        # SDK vs. Host Agent responsibility boundary
+  syntax.md              # Complete MDX/DIL syntax, tokens, catalog & validation reference
+  syntax.zh-CN.md        # Syntax reference (Chinese)
+  custom-components.md   # Default theme stylesheet & custom component integration guide
+  custom-components.zh-CN.md
+  images/                # Desktop & mobile preview screenshots
 examples/
   openai-server.ts
   react-client.tsx
+  custom-component.tsx   # Shared catalog + Vanilla DOM + React createRoot bridge + override
 ```
 
 ---
