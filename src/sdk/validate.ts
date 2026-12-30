@@ -1,7 +1,8 @@
-import { compileDil } from "../compiler/compile.ts";
+import { compileDil, literalMatches, scanAppBlockSecurity } from "../compiler/compile.ts";
 import type { Node } from "../compiler/ast.ts";
 import { parseDil } from "../compiler/parse.ts";
 import { repairPartial } from "../compiler/repair.ts";
+import { parseSafeExpr, parseSafeProgram, scanAstSecurity } from "../runtime/safe-expr.ts";
 import { CATALOG } from "../shared/catalog.ts";
 import type { ComponentCatalog, SourceFormat } from "../shared/types.ts";
 
@@ -19,6 +20,7 @@ export type ValidationIssue = {
     | "invalid_enum"
     | "js_syntax_error"
     | "forbidden_identifier"
+    | "forbidden_syntax"
     | "duplicate_state_key"
     | "conditional_hook";
   severity: ValidationSeverity;
@@ -47,47 +49,33 @@ export type ValidationResult = {
   };
 };
 
-const FORBIDDEN_IDENTIFIERS = [
-  "fetch",
-  "XMLHttpRequest",
-  "WebSocket",
-  "EventSource",
-  "BroadcastChannel",
-  "localStorage",
-  "sessionStorage",
-  "indexedDB",
-  "document",
-  "window",
-  "globalThis",
-  "importScripts",
-  "setTimeout",
-  "setInterval",
-  "eval",
-  "Function",
-  "process",
-  "__proto__",
-];
-
-const FORBIDDEN_RE = new RegExp(`\\b(${FORBIDDEN_IDENTIFIERS.join("|")})\\b`, "g");
-
 /**
- * Strip accidental outer ```mdx ... ``` markdown fence if an LLM wrapped the whole response.
+ * Strip accidental outer ```mdx ... ``` markdown fence ONLY when an LLM wrapped the entire document
+ * (not when a response contains an inner ```js code block followed by prose!).
  */
 export function stripOuterCodeFence(source: string): { text: string; stripped: boolean } {
-  const m = source.match(/^\s*```(?:mdx|jsx|tsx|markdown|dil)?\s*\n([\s\S]*?)\n```\s*$/i);
-  if (m) return { text: m[1], stripped: true };
+  const trimmed = source.trim();
+  const openMatch = trimmed.match(/^```(?:mdx|jsx|tsx|markdown|dil)\s*\n([\s\S]*)\n```$/i);
+  if (openMatch && !/\n```\s*\n/.test(openMatch[1])) {
+    return { text: openMatch[1], stripped: true };
+  }
+  const plainFence = trimmed.match(/^```\s*\n([\s\S]*)\n```$/);
+  if (plainFence && !/\n```/.test(plainFence[1])) {
+    return { text: plainFence[1], stripped: true };
+  }
   return { text: source, stripped: false };
 }
 
 /**
  * Static validator for Intelligent UI MDX / DIL documents.
  *
- * Checks:
+ * Uses the zero-eval `safe-expr` AST parser + capability scanner (100% Cloudflare Workers compatible,
+ * no `new Function` required) to enforce:
  * 1. Outer markdown fence & structural tag/brace balance
  * 2. Component catalog whitelist, prop names, literal types, and enum values
- * 3. JS syntax check on statements, expressions, and compiled program
- * 4. Forbidden host/network/DOM identifier scan (static security lint)
- * 5. Hook rules (duplicate useState keys, hooks inside {#if}/{#each})
+ * 3. Safe JS syntax & AST security check (`import()`, `.constructor`, `self`, `postMessage`, `fetch`, `delete`, etc.)
+ * 4. `<AppBlock>` navigation & network egress lint
+ * 5. Hook rules (duplicate `useState` keys, hooks inside `{#if}` / `{#each}`)
  */
 export function validateMdx(source: string, options: ValidateOptions = {}): ValidationResult {
   const catalog = options.catalog ?? CATALOG;
@@ -105,30 +93,39 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
   const cleanSource = fence.text;
 
   // 1. Structural / streaming-balance diagnostics
-  const repaired = repairPartial(cleanSource, { implicitClose: format === "mdx", streaming: false });
+  const repaired = repairPartial(cleanSource, {
+    implicitClose: format === "mdx",
+    streaming: false,
+    catalog,
+  });
   for (const diag of repaired.diagnostics) {
-    const code = (
+    const code =
       diag.code === "unterminated_tag" ||
       diag.code === "unclosed_block" ||
       diag.code === "unterminated_braced_value"
         ? diag.code
-        : "unterminated_tag"
-    );
+        : "unterminated_tag";
     issues.push({ code, severity: "error", message: diag.message });
   }
   checkBlockBalance(cleanSource, issues);
 
-  // 2. AST walk: catalog schema, enum values, JS expressions, hooks, security scan
-  const parsed = parseDil(repaired.source);
+  // 2. AST walk: catalog schema, enum values, safe-expr AST syntax & security scan, hooks
+  const parsed = parseDil(repaired.source, catalog);
   const components = new Set<string>();
   const stateKeys = new Set<string>();
   let hasAppBlock = false;
   let hasAsyncImage = false;
 
   const checkExpr = (expr: string, context: string) => {
-    scanForbidden(expr, context, issues);
     try {
-      new Function(`"use strict"; return (${expr});`);
+      const ast = parseSafeExpr(expr);
+      for (const v of scanAstSecurity(ast)) {
+        issues.push({
+          code: "forbidden_identifier",
+          severity: "error",
+          message: `${v.message} in ${context}`,
+        });
+      }
     } catch (err) {
       issues.push({
         code: "js_syntax_error",
@@ -139,10 +136,18 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
   };
 
   const checkStatement = (stmt: string, inConditional: boolean) => {
-    scanForbidden(stmt, "body statement", issues);
-    const stateMatch = stmt.match(/^(?:const|let|var)\s+\[\s*([A-Za-z_][\w]*)\s*,\s*([A-Za-z_][\w]*)\s*\]\s*=\s*(?:DIL\.)?useState\(([\s\S]+)\)\s*;?$/);
+    const stateMatch = stmt.match(
+      /^(?:const|let|var)\s+\[\s*([A-Za-z_][\w]*)\s*,\s*([A-Za-z_][\w]*)\s*\]\s*=\s*(?:DIL\.)?useState\(([\s\S]*)\)\s*;?$/,
+    );
     if (stateMatch) {
       const key = stateMatch[1];
+      if (!stateMatch[3].trim()) {
+        issues.push({
+          code: "js_syntax_error",
+          severity: "error",
+          message: `useState("${key}") requires an initial value expression`,
+        });
+      }
       if (inConditional) {
         issues.push({
           code: "conditional_hook",
@@ -160,7 +165,14 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
       stateKeys.add(key);
     }
     try {
-      new Function(`"use strict"; ${stmt}`);
+      const ast = parseSafeProgram(stmt);
+      for (const v of scanAstSecurity(ast)) {
+        issues.push({
+          code: "forbidden_identifier",
+          severity: "error",
+          message: `${v.message} in body statement`,
+        });
+      }
     } catch (err) {
       issues.push({
         code: "js_syntax_error",
@@ -184,10 +196,20 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
       } else if (node.type === "each") {
         checkExpr(node.list, `{#each ${node.list.slice(0, 40)}}`);
         walk(node.children, true);
-      } else if (node.type === "heading" || node.type === "paragraph" || node.type === "bold" || node.type === "italic") {
+      } else if (
+        node.type === "heading" ||
+        node.type === "paragraph" ||
+        node.type === "bold" ||
+        node.type === "italic" ||
+        node.type === "link" ||
+        node.type === "blockquote"
+      ) {
         walk(node.children, inConditional);
       } else if (node.type === "list") {
         for (const item of node.items) walk(item, inConditional);
+      } else if (node.type === "md_table") {
+        for (const col of node.columns) walk(col, inConditional);
+        for (const row of node.rows) for (const cell of row) walk(cell, inConditional);
       } else if (node.type === "element") {
         const schema = catalog[node.tag];
         if (!schema) {
@@ -200,8 +222,23 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
           continue;
         }
         components.add(node.tag);
-        if (node.tag === "AppBlock") hasAppBlock = true;
+        if (node.tag === "AppBlock") {
+          hasAppBlock = true;
+          const rawHtml = node.props.html?.kind === "literal" ? String(node.props.html.value ?? "") : "";
+          const appBlockIssue = scanAppBlockSecurity(rawHtml);
+          if (appBlockIssue) {
+            issues.push({
+              code: "forbidden_identifier",
+              severity: "error",
+              message: `AppBlock: ${appBlockIssue}`,
+            });
+          }
+        }
         if (node.tag === "AsyncImage") hasAsyncImage = true;
+
+        if (node.keyProp && node.keyProp.kind === "expr") {
+          checkExpr(node.keyProp.code, `prop ${node.tag}.key`);
+        }
 
         for (const [propName, val] of Object.entries(node.props)) {
           const propSpec = schema.props[propName];
@@ -241,13 +278,13 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
   };
   walk(parsed.nodes, false);
 
-  // 3. Final compiled JS program syntax check
+  // 3. Final compiled program AST syntax check (zero `new Function`!)
   const bindingsObj = Array.isArray(options.bindings)
     ? Object.fromEntries(options.bindings.map((k) => [k, {}]))
     : options.bindings ?? {};
   const compiled = compileDil(cleanSource, { format, catalog, bindings: bindingsObj });
   try {
-    new Function("DIL", "__dil", "GenUI", compiled.code);
+    parseSafeProgram(compiled.code);
   } catch (err) {
     issues.push({
       code: "js_syntax_error",
@@ -274,12 +311,10 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
   };
 }
 
-/**
- * Lossless/safe auto-repair for LLM-generated MDX:
- * - Strips accidental outer ```mdx code fences
- * - Auto-closes open tags & drops incomplete trailing JS lines
- */
-export function autoFixMdx(source: string, options: { format?: SourceFormat } = {}): {
+export function autoFixMdx(
+  source: string,
+  options: { format?: SourceFormat; catalog?: ComponentCatalog } = {},
+): {
   source: string;
   changed: boolean;
   fixes: string[];
@@ -290,7 +325,7 @@ export function autoFixMdx(source: string, options: { format?: SourceFormat } = 
   let text = fence.text;
   if (fence.stripped) fixes.push("stripped outer markdown code fence");
 
-  const repaired = repairPartial(text, { implicitClose: format === "mdx" });
+  const repaired = repairPartial(text, { implicitClose: format === "mdx", catalog: options.catalog });
   if (repaired.source !== text) {
     text = repaired.source;
     for (const d of repaired.diagnostics) fixes.push(`${d.code}: ${d.message}`);
@@ -298,111 +333,50 @@ export function autoFixMdx(source: string, options: { format?: SourceFormat } = 
   return { source: text, changed: text !== source, fixes };
 }
 
-/**
- * Format validation errors into concise LLM self-correction feedback
- * (compatible with A2UI-style `max_validation_retries`).
- */
 export function formatValidationFeedback(result: ValidationResult): string {
   if (result.ok) return "";
   const lines = result.issues.map((i) => `- [${i.severity}/${i.code}] ${i.message}`);
   return `上次生成的 MDX 存在以下校验问题，请修复并只输出修正后的完整内容：\n${lines.join("\n")}`;
 }
 
-function scanForbidden(code: string, context: string, issues: ValidationIssue[]) {
-  const withoutStrings = stripStrings(code);
-  const seen = new Set<string>();
-  let match: RegExpExecArray | null;
-  FORBIDDEN_RE.lastIndex = 0;
-  while ((match = FORBIDDEN_RE.exec(withoutStrings)) !== null) {
-    const ident = match[1];
-    if (seen.has(ident)) continue;
-    seen.add(ident);
-    issues.push({
-      code: "forbidden_identifier",
-      severity: "error",
-      message: `forbidden identifier "${ident}" in ${context}`,
-    });
-  }
-}
-
-function stripStrings(code: string): string {
-  // Strip single/double quoted string literals, and strip only static text parts
-  // of template literals while keeping `${...}` expressions intact for security scanning.
-  let out = "";
-  let i = 0;
-  while (i < code.length) {
-    const ch = code[i];
-    if (ch === '"' || ch === "'") {
-      out += ch;
-      i += 1;
-      while (i < code.length && code[i] !== ch) {
-        if (code[i] === "\\") i += 2;
-        else i += 1;
-      }
-      if (i < code.length) {
-        out += ch;
-        i += 1;
-      }
-      continue;
-    }
-    if (ch === "`") {
-      out += " ";
-      i += 1;
-      while (i < code.length && code[i] !== "`") {
-        if (code[i] === "\\") {
-          i += 2;
-          continue;
-        }
-        if (code[i] === "$" && code[i + 1] === "{") {
-          out += " ";
-          i += 2;
-          let depth = 1;
-          while (i < code.length && depth > 0) {
-            if (code[i] === "{") depth += 1;
-            else if (code[i] === "}") depth -= 1;
-            if (depth > 0) out += code[i];
-            i += 1;
-          }
-          out += " ";
-          continue;
-        }
-        i += 1;
-      }
-      if (i < code.length) i += 1;
-      continue;
-    }
-    out += ch;
-    i += 1;
-  }
-  return out;
+function stripFencedCodeAndAppBlocks(source: string): string {
+  return source
+    .replace(/<AppBlock\b[^>]*>[\s\S]*?<\/AppBlock>/g, "")
+    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1\s*$/gm, "");
 }
 
 function checkBlockBalance(source: string, issues: ValidationIssue[]) {
-  const withoutAppBlocks = source.replace(/<AppBlock\b[^>]*>[\s\S]*?<\/AppBlock>/g, "");
+  const cleaned = stripFencedCodeAndAppBlocks(source);
   const stack: Array<"if" | "each"> = [];
   const re = /\{(#if\b|#each\b|\/if\}|\/each\})/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(withoutAppBlocks)) !== null) {
+  while ((m = re.exec(cleaned)) !== null) {
     const tok = m[1];
     if (tok === "#if") stack.push("if");
     else if (tok === "#each") stack.push("each");
     else if (tok === "/if}") {
       if (stack.at(-1) === "if") stack.pop();
-      else issues.push({ code: "unclosed_block", severity: "error", message: "unexpected {/if} without matching {#if}" });
+      else
+        issues.push({
+          code: "unclosed_block",
+          severity: "error",
+          message: "unexpected {/if} without matching {#if}",
+        });
     } else if (tok === "/each}") {
       if (stack.at(-1) === "each") stack.pop();
-      else issues.push({ code: "unclosed_block", severity: "error", message: "unexpected {/each} without matching {#each}" });
+      else
+        issues.push({
+          code: "unclosed_block",
+          severity: "error",
+          message: "unexpected {/each} without matching {#each}",
+        });
     }
   }
   for (const open of stack.reverse()) {
-    issues.push({ code: "unclosed_block", severity: "error", message: `unclosed {#${open}} block (missing {/${open}})` });
+    issues.push({
+      code: "unclosed_block",
+      severity: "error",
+      message: `unclosed {#${open}} block (missing {/${open}})`,
+    });
   }
-}
-
-function literalMatches(kind: string, value: unknown): boolean {
-  if (kind === "any" || kind === "function") return true;
-  if (kind === "boolean") return typeof value === "boolean";
-  if (kind === "number") return typeof value === "number";
-  if (kind === "string") return typeof value === "string";
-  return true;
 }

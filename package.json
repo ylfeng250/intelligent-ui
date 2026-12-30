@@ -28,6 +28,7 @@
   "files": [
     "bin",
     "src",
+    "public/iui-sandbox.html",
     "docs/*.md",
     "examples/*.ts",
     "examples/*.tsx",

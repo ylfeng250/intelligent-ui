@@ -1,15 +1,19 @@
 import { compileDil, prepareMdx, programFingerprint } from "../compiler/index.ts";
 import { isInsideIncompleteTag } from "../compiler/repair.ts";
 import { CATALOG } from "../shared/catalog.ts";
-import type {
-  AppData,
-  AsyncRequest,
-  CompiledProgram,
-  ComponentCatalog,
-  Diagnostic,
-  SourceFormat,
-  StreamEvent,
-  UpdateKind,
+import {
+  CATALOG_VERSION,
+  catalogFingerprint,
+  PROTOCOL_VERSION,
+  type AppData,
+  type AsyncRequest,
+  type CompiledProgram,
+  type ComponentCatalog,
+  type Diagnostic,
+  type IntelligentUIArchive,
+  type SourceFormat,
+  type StreamEvent,
+  type UpdateKind,
 } from "../shared/types.ts";
 
 export type AsyncImageResult = {
@@ -26,71 +30,108 @@ export type StreamCompilerOptions = {
   messageId?: string;
   format?: SourceFormat;
   /**
-   * "compile": ChatGPT official architecture — server compiles streaming MDX/DIL into
-   *   JS program + incremental constants table + fallbackMarkdown (best cross-platform & security).
-   * "mdx": Lightweight zero-JS wire mode — server only repairs partial MDX; client evaluates MDX.
+   * "compile": Server compiles streaming MDX/DIL into safe AST-verified program + incremental constants + fallbackMarkdown.
+   * "mdx": Lightweight zero-JS wire mode — server only repairs & validates partial MDX; client evaluates MDX in AST sandbox.
    */
   wireMode?: "compile" | "mdx";
   catalog?: ComponentCatalog;
   /** Initial read-only authoritative data bindings (e.g. tool/DB outputs) */
   bindings?: Record<string, unknown>;
-  /** Throttle recompilation to at most once per `compileIntervalMs` (default 0; recommend 80-150ms for live LLMs) */
+  /** Throttle recompilation to at most once per `compileIntervalMs` (default 0; recommend 65-120ms for live LLMs) */
   compileIntervalMs?: number;
   /** Optional hook triggered as soon as an <AsyncImage> tag closes mid-stream */
   resolveAsyncComponent?: AsyncComponentResolver;
+  /** Maximum time in ms to wait for `resolveAsyncComponent` before settling in `finish()` (default 5000ms) */
+  asyncTimeoutMs?: number;
+  /** Emit legacy full-snapshot JSON Pointer patches in `v` alongside delta patches (default false to prevent wire amplification) */
+  includeLegacyPatches?: boolean;
 };
 
 export type IntelligentUIStreamOptions = StreamCompilerOptions;
 
+export type CompiledWirePayload = {
+  code?: string;
+  constants: Record<string, string>;
+  fallbackMarkdown?: string;
+  diagnostics?: Diagnostic[];
+  recoveryDiagnostics?: Diagnostic[];
+  appData: AppData;
+  repairedSource?: string;
+};
+
+export type PreparedWirePayload = {
+  repairedSource: string;
+  recoveryDiagnostics: Diagnostic[];
+  diagnostics: Diagnostic[];
+  appData: AppData;
+  fallbackMarkdown?: string;
+};
+
 export type IntelligentUIStreamEvent = StreamEvent & {
   kind?: UpdateKind;
-  compiled?: Omit<CompiledProgram, "asyncRequests">;
-  prepared?: {
-    repairedSource: string;
-    recoveryDiagnostics: Diagnostic[];
-    diagnostics: Diagnostic[];
-    appData: AppData;
-    fallbackMarkdown: string;
-  };
+  compiled?: CompiledWirePayload;
+  prepared?: PreparedWirePayload;
 };
 
 export type StreamCompiler = {
+  /** Stable surface/message identifier for this stream */
+  readonly surfaceId: string;
   /** Inject or update a read-only data binding (e.g., after the host executes its own tool call) */
   setBinding(name: string, value: unknown): void;
   /** Batch-merge read-only data bindings */
   setBindings(bindings: Record<string, unknown>): void;
-  /** Feed the next raw Markdown/MDX text delta from your LLM and receive a UI patch event */
+  /** Feed the next raw Markdown/MDX text delta from your LLM and receive a compact UI patch event */
   push(delta: string): IntelligentUIStreamEvent | null;
-  /** Flush any resolved AsyncImage results and produce the final authoritative "done" event */
+  /** Push a live data update event at any time — including AFTER `finish()` (e.g. live inventory/price push) */
+  pushDataUpdate(bindingsPatch?: Record<string, unknown>): IntelligentUIStreamEvent;
+  /** Flush any pending AsyncImage resolvers (bounded by `asyncTimeoutMs`) and produce the final authoritative "done" event */
   finish(): Promise<IntelligentUIStreamEvent[]>;
+  /** Replay buffered events strictly after `lastSeq` (for SSE `Last-Event-ID` reconnects) */
+  getEventsSince(lastSeq: number): IntelligentUIStreamEvent[];
+  /** Export a versioned archive record (`source + bindings + componentResults + viewState + catalogVersion`) */
+  toArchive(viewState?: Record<string, unknown>): IntelligentUIArchive;
   /** Full accumulated Markdown/MDX source text so far (for archival / Prompt Cache history) */
   getSource(): string;
 };
 
-/**
- * Composable, transport-agnostic streaming compiler for Markdown/MDX text deltas.
- *
- * Host applications keep full control over their own Agent protocol (thinking, tool calls,
- * approvals, citations, WebSockets/SSE/gRPC). Feed ONLY text deltas into `compiler.push(delta)`
- * and optionally pass tool results into `compiler.setBinding(name, data)`.
- */
+const MAX_REPLAY_BUFFER = 512;
+
 export function createStreamCompiler(options: StreamCompilerOptions = {}): StreamCompiler {
   const format = options.format ?? "mdx";
   const wireMode = options.wireMode ?? "compile";
   const catalog = options.catalog ?? CATALOG;
+  const catalogVer = catalogFingerprint(catalog);
   const messageId = options.messageId ?? `msg_${Date.now().toString(36)}`;
   const compileIntervalMs = options.compileIntervalMs ?? 0;
+  const asyncTimeoutMs = options.asyncTimeoutMs ?? 2_500;
+  const includeLegacyPatches = Boolean(options.includeLegacyPatches);
 
   let fullSource = "";
   let prevCode = "";
   let prevConstants: Record<string, string> = {};
   let prevRepaired = "";
+  let prevFallback = "";
   let lastCompileAt = 0;
+  let seq = 0;
+  let appDataSentOnce = false;
+  let hasResolvedUpdate = false;
 
   const liveBindings: Record<string, unknown> = { ...(options.bindings ?? {}) };
   const componentResults: Record<string, unknown> = {};
   const inflight = new Map<string, Promise<void>>();
-  let hasResolvedUpdate = false;
+  const replayLog: IntelligentUIStreamEvent[] = [];
+
+  const recordEvent = (ev: IntelligentUIStreamEvent): IntelligentUIStreamEvent => {
+    replayLog.push(ev);
+    if (replayLog.length > MAX_REPLAY_BUFFER) replayLog.shift();
+    return ev;
+  };
+
+  const nextEnvelope = () => ({
+    protocolVersion: PROTOCOL_VERSION,
+    surfaceId: messageId,
+    seq: ++seq,
+  });
 
   const triggerAsyncResolvers = (requests: AsyncRequest[]) => {
     if (!options.resolveAsyncComponent) return;
@@ -100,8 +141,9 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
         componentName: req.componentName,
         state: { is_loading: true, images: [] },
       };
-      const task = options
-        .resolveAsyncComponent(req)
+      hasResolvedUpdate = true;
+
+      const task = withTimeout(options.resolveAsyncComponent(req), asyncTimeoutMs)
         .then((images) => {
           componentResults[req.id] = {
             componentName: req.componentName,
@@ -121,6 +163,7 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
   };
 
   return {
+    surfaceId: messageId,
     setBinding(name: string, value: unknown) {
       liveBindings[name] = value;
       hasResolvedUpdate = true;
@@ -136,11 +179,12 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
       fullSource += delta;
       const now = performance.now();
       if (compileIntervalMs > 0 && now - lastCompileAt < compileIntervalMs) {
-        return {
+        return recordEvent({
+          ...nextEnvelope(),
           o: "patch",
           kind: "incomplete",
           v: [{ p: "/message/content/parts/0", o: "append", v: delta }],
-        };
+        });
       }
       lastCompileAt = now;
 
@@ -155,18 +199,36 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
         triggerAsyncResolvers(prepared.asyncRequests);
 
         const patches: StreamEvent["v"] = [{ p: "/message/content/parts/0", o: "append", v: delta }];
-        let kind: UpdateKind = "text";
         if (prepared.repairedSource === prevRepaired && !hasResolvedUpdate) {
-          kind = prepared.recoveryDiagnostics.length ? "incomplete" : "text";
-        } else {
-          kind = hasResolvedUpdate ? "data" : "structure";
-          hasResolvedUpdate = false;
-          patches.push({ p: "/message/metadata/mdx/repaired", o: "replace", v: prepared.repairedSource });
-          patches.push({ p: "/message/metadata/mdx/fallbackMarkdown", o: "replace", v: prepared.fallbackMarkdown });
-          patches.push({ p: "/message/metadata/mdx/appData", o: "replace", v: prepared.appData });
+          const kind: UpdateKind = prepared.recoveryDiagnostics.length ? "incomplete" : "text";
+          // Omit duplicate `prepared` payload when repaired tree hasn't changed (`incomplete` / no-op)
+          return recordEvent({
+            ...nextEnvelope(),
+            o: "patch",
+            v: patches,
+            kind,
+            meta: { compileMs, format, wireMode },
+          });
         }
+
+        const needAppData = !appDataSentOnce || hasResolvedUpdate;
+        const kind: UpdateKind = hasResolvedUpdate ? "data" : "structure";
+        hasResolvedUpdate = false;
+        appDataSentOnce = true;
         prevRepaired = prepared.repairedSource;
-        return {
+
+        if (includeLegacyPatches) {
+          patches.push({ p: "/message/metadata/mdx/repaired", o: "replace", v: prepared.repairedSource });
+          if (needAppData) {
+            patches.push({ p: "/message/metadata/mdx/appData", o: "replace", v: prepared.appData });
+          }
+        }
+
+        const fallbackChanged = prepared.fallbackMarkdown !== prevFallback;
+        prevFallback = prepared.fallbackMarkdown;
+
+        return recordEvent({
+          ...nextEnvelope(),
           o: "patch",
           v: patches,
           kind,
@@ -174,11 +236,11 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
             repairedSource: prepared.repairedSource,
             recoveryDiagnostics: prepared.recoveryDiagnostics,
             diagnostics: prepared.diagnostics,
-            appData: prepared.appData,
-            fallbackMarkdown: prepared.fallbackMarkdown,
-          },
+            ...(needAppData ? { appData: prepared.appData } : {}),
+            ...(fallbackChanged ? { fallbackMarkdown: prepared.fallbackMarkdown } : {}),
+          } as PreparedWirePayload,
           meta: { compileMs, format, wireMode },
-        };
+        });
       }
 
       const t0 = performance.now();
@@ -197,74 +259,132 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
       const inside = isInsideIncompleteTag(fullSource) && compiled.recoveryDiagnostics.length > 0;
       const constDelta = diffConstants(prevConstants, compiled.constants);
 
-      let kind: UpdateKind = "text";
       if (inside && !codeChanged && !hasResolvedUpdate) {
-        kind = "incomplete";
-      } else if (!codeChanged && prevCode) {
-        kind = hasResolvedUpdate ? "data" : "text";
+        // Zero-bloat incomplete frame: never re-transmit full compiled JS / appData while inside a half-open tag!
+        return recordEvent({
+          ...nextEnvelope(),
+          o: "patch",
+          v: patches,
+          kind: "incomplete",
+          meta: { compileMs, format, wireMode },
+        });
+      }
+
+      const needAppData = !appDataSentOnce || hasResolvedUpdate;
+      const fallbackChanged = compiled.fallbackMarkdown !== prevFallback;
+      prevFallback = compiled.fallbackMarkdown;
+
+      if (!codeChanged && prevCode) {
+        const kind: UpdateKind = hasResolvedUpdate ? "data" : "text";
         hasResolvedUpdate = false;
+        appDataSentOnce = true;
+        prevConstants = { ...compiled.constants };
+
         if (Object.keys(constDelta).length) {
           patches.push({ p: "/message/metadata/model_dil_v2/constants", o: "append", v: constDelta });
         }
-        patches.push({ p: "/message/metadata/model_dil_v2/fallbackMarkdown", o: "replace", v: compiled.fallbackMarkdown });
-        if (kind === "data") {
+        if (includeLegacyPatches && needAppData) {
           patches.push({ p: "/message/metadata/model_dil_v2/appData", o: "replace", v: compiled.appData });
         }
-      } else {
-        kind = "structure";
-        hasResolvedUpdate = false;
-        patches.push({ p: "/message/metadata/model_dil_v2/code", o: "replace", v: compiled.code });
-        patches.push({ p: "/message/metadata/model_dil_v2/constants", o: "replace", v: compiled.constants });
-        patches.push({ p: "/message/metadata/model_dil_v2/fallbackMarkdown", o: "replace", v: compiled.fallbackMarkdown });
-        patches.push({ p: "/message/metadata/model_dil_v2/appData", o: "replace", v: compiled.appData });
+
+        return recordEvent({
+          ...nextEnvelope(),
+          o: "patch",
+          v: patches,
+          kind,
+          compiled: {
+            constants: constDelta,
+            ...(needAppData ? { appData: compiled.appData } : {}),
+            ...(fallbackChanged ? { fallbackMarkdown: compiled.fallbackMarkdown } : {}),
+          } as CompiledWirePayload,
+          meta: { compileMs, format, wireMode },
+        });
       }
+
+      const isFirstStructure = !prevCode;
+      hasResolvedUpdate = false;
+      appDataSentOnce = true;
       prevCode = fp;
       prevConstants = { ...compiled.constants };
 
-      return {
+      if (includeLegacyPatches) {
+        patches.push({ p: "/message/metadata/model_dil_v2/code", o: "replace", v: compiled.code });
+        patches.push({ p: "/message/metadata/model_dil_v2/constants", o: "replace", v: compiled.constants });
+        if (needAppData) {
+          patches.push({ p: "/message/metadata/model_dil_v2/appData", o: "replace", v: compiled.appData });
+        }
+      }
+
+      return recordEvent({
+        ...nextEnvelope(),
         o: "patch",
         v: patches,
-        kind,
-        compiled: stripAsyncRequests(compiled),
+        kind: "structure",
+        compiled: {
+          code: compiled.code,
+          constants: constDelta,
+          ...(needAppData ? { appData: compiled.appData } : {}),
+          ...(isFirstStructure && compiled.fallbackMarkdown ? { fallbackMarkdown: compiled.fallbackMarkdown } : {}),
+          ...(compiled.diagnostics.length ? { diagnostics: compiled.diagnostics } : {}),
+        } as CompiledWirePayload,
         meta: { compileMs, format, wireMode },
-      };
+      });
+    },
+    pushDataUpdate(bindingsPatch?: Record<string, unknown>): IntelligentUIStreamEvent {
+      if (bindingsPatch) {
+        for (const [k, v] of Object.entries(bindingsPatch)) {
+          liveBindings[k] = v;
+        }
+      }
+      hasResolvedUpdate = false;
+      appDataSentOnce = true;
+      if (wireMode === "mdx") {
+        const prepared = prepareMdx(fullSource, {
+          bindings: liveBindings,
+          componentResults: { ...componentResults },
+          catalog,
+        });
+        return recordEvent({
+          ...nextEnvelope(),
+          o: "patch",
+          kind: "data",
+          v: [{ p: "/message/metadata/mdx/appData", o: "replace", v: prepared.appData }],
+          prepared: {
+            repairedSource: prepared.repairedSource,
+            diagnostics: prepared.diagnostics,
+            recoveryDiagnostics: prepared.recoveryDiagnostics,
+            appData: prepared.appData,
+            fallbackMarkdown: prepared.fallbackMarkdown,
+          },
+          meta: { format, wireMode },
+        });
+      }
+      const compiled = compileDil(fullSource, {
+        bindings: liveBindings,
+        componentResults: { ...componentResults },
+        format,
+        catalog,
+      });
+      prevConstants = { ...compiled.constants };
+      return recordEvent({
+        ...nextEnvelope(),
+        o: "patch",
+        kind: "data",
+        v: [{ p: "/message/metadata/model_dil_v2/appData", o: "replace", v: compiled.appData }],
+        compiled: {
+          constants: diffConstants({}, compiled.constants),
+          appData: compiled.appData,
+          fallbackMarkdown: compiled.fallbackMarkdown,
+        },
+        meta: { format, wireMode },
+      });
     },
     async finish(): Promise<IntelligentUIStreamEvent[]> {
       const tail: IntelligentUIStreamEvent[] = [];
       if (inflight.size) {
         await Promise.allSettled(inflight.values());
-        if (wireMode === "mdx") {
-          const prepared = prepareMdx(fullSource, {
-            bindings: liveBindings,
-            componentResults: { ...componentResults },
-            catalog,
-          });
-          tail.push({
-            o: "patch",
-            kind: "data",
-            v: [{ p: "/message/metadata/mdx/appData", o: "replace", v: prepared.appData }],
-            prepared: {
-              repairedSource: prepared.repairedSource,
-              recoveryDiagnostics: prepared.recoveryDiagnostics,
-              diagnostics: prepared.diagnostics,
-              appData: prepared.appData,
-              fallbackMarkdown: prepared.fallbackMarkdown,
-            },
-          });
-        } else {
-          const compiled = compileDil(fullSource, {
-            bindings: liveBindings,
-            componentResults: { ...componentResults },
-            format,
-            catalog,
-          });
-          tail.push({
-            o: "patch",
-            kind: "data",
-            v: [{ p: "/message/metadata/model_dil_v2/appData", o: "replace", v: compiled.appData }],
-            compiled: stripAsyncRequests(compiled),
-          });
-        }
+        inflight.clear();
+        tail.push(this.pushDataUpdate());
       }
 
       if (wireMode === "mdx") {
@@ -273,18 +393,27 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
           componentResults: { ...componentResults },
           catalog,
         });
-        tail.push({
-          o: "done",
-          kind: "done",
-          prepared: {
-            repairedSource: finalPrepared.repairedSource,
-            recoveryDiagnostics: finalPrepared.recoveryDiagnostics,
-            diagnostics: finalPrepared.diagnostics,
-            appData: finalPrepared.appData,
-            fallbackMarkdown: finalPrepared.fallbackMarkdown,
-          },
-          meta: { format, wireMode, messageId },
-        });
+        tail.push(
+          recordEvent({
+            ...nextEnvelope(),
+            o: "done",
+            kind: "done",
+            prepared: {
+              repairedSource: finalPrepared.repairedSource,
+              recoveryDiagnostics: finalPrepared.recoveryDiagnostics,
+              diagnostics: finalPrepared.diagnostics,
+              appData: finalPrepared.appData,
+              fallbackMarkdown: finalPrepared.fallbackMarkdown,
+            },
+            meta: {
+              format,
+              wireMode,
+              messageId,
+              protocolVersion: PROTOCOL_VERSION,
+              catalogVersion: catalogVer,
+            },
+          }),
+        );
       } else {
         const finalCompiled = compileDil(fullSource, {
           bindings: liveBindings,
@@ -292,14 +421,46 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
           format,
           catalog,
         });
-        tail.push({
-          o: "done",
-          kind: "done",
-          compiled: stripAsyncRequests(finalCompiled),
-          meta: { format, wireMode, messageId },
-        });
+        tail.push(
+          recordEvent({
+            ...nextEnvelope(),
+            o: "done",
+            kind: "done",
+            compiled: stripAsyncRequests(finalCompiled),
+            meta: {
+              format,
+              wireMode,
+              messageId,
+              protocolVersion: PROTOCOL_VERSION,
+              catalogVersion: catalogVer,
+            },
+          }),
+        );
       }
       return tail;
+    },
+    getEventsSince(lastSeq: number): IntelligentUIStreamEvent[] {
+      return replayLog.filter((e) => (e.seq ?? 0) > lastSeq);
+    },
+    toArchive(viewState?: Record<string, unknown>): IntelligentUIArchive {
+      const compiled = compileDil(fullSource, {
+        bindings: liveBindings,
+        componentResults: { ...componentResults },
+        format,
+        catalog,
+      });
+      return {
+        protocolVersion: PROTOCOL_VERSION,
+        catalogVersion: catalogVer,
+        surfaceId: messageId,
+        format,
+        source: fullSource,
+        bindings: { ...liveBindings },
+        ...(Object.keys(componentResults).length ? { componentResults: { ...componentResults } } : {}),
+        ...(viewState && Object.keys(viewState).length ? { viewState: { ...viewState } } : {}),
+        fallbackMarkdown: compiled.fallbackMarkdown,
+        createdAt: new Date().toISOString(),
+      };
     },
     getSource() {
       return fullSource;
@@ -307,24 +468,30 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
   };
 }
 
-/**
- * Convenience generator for pure text token streams (`AsyncIterable<string>`).
- * If your Agent stream also emits thinking/tool/citation frames, use `createStreamCompiler`
- * directly inside your own stream loop so you stay in full control of your transport protocol.
- */
 export async function* createIntelligentUIStream(
   textStream: AsyncIterable<string>,
   options: IntelligentUIStreamOptions = {},
 ): AsyncGenerator<IntelligentUIStreamEvent> {
   const format = options.format ?? "mdx";
   const wireMode = options.wireMode ?? "compile";
+  const catalog = options.catalog ?? CATALOG;
   const messageId = options.messageId ?? `msg_${Date.now().toString(36)}`;
-  const compiler = createStreamCompiler({ ...options, messageId, format, wireMode });
+  const compiler = createStreamCompiler({ ...options, messageId, format, wireMode, catalog });
 
   yield {
     o: "add",
+    protocolVersion: PROTOCOL_VERSION,
+    surfaceId: messageId,
+    seq: 0,
     kind: "create",
-    message: { id: messageId, role: "assistant", format, wireMode },
+    message: {
+      id: messageId,
+      role: "assistant",
+      format,
+      wireMode,
+      protocolVersion: PROTOCOL_VERSION,
+      catalogVersion: catalogFingerprint(catalog),
+    },
   };
 
   for await (const delta of textStream) {
@@ -341,9 +508,6 @@ export function encodeSseEvent(event: IntelligentUIStreamEvent): string {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
-/**
- * Optional helper for standalone SSE endpoints (Next.js App Router, Hono, Workers, Bun, Deno).
- */
 export function toSseResponse(stream: AsyncIterable<IntelligentUIStreamEvent>): Response {
   const encoder = new TextEncoder();
   const body = new ReadableStream<Uint8Array>({
@@ -354,7 +518,9 @@ export function toSseResponse(stream: AsyncIterable<IntelligentUIStreamEvent>): 
         }
       } catch (error) {
         controller.enqueue(
-          encoder.encode(encodeSseEvent({ o: "error", meta: { message: String(error) } })),
+          encoder.encode(
+            `data: ${JSON.stringify({ o: "error", protocolVersion: PROTOCOL_VERSION, meta: { message: String(error) } })}\n\n`,
+          ),
         );
       } finally {
         controller.close();
@@ -369,6 +535,25 @@ export function toSseResponse(stream: AsyncIterable<IntelligentUIStreamEvent>): 
       Connection: "keep-alive",
       "X-Accel-Buffering": "no",
     },
+  });
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  if (!(ms > 0)) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`async component resolver timed out after ${ms}ms`));
+    }, ms);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
   });
 }
 
@@ -388,8 +573,25 @@ function stripAsyncRequests(compiled: CompiledProgram): Omit<CompiledProgram, "a
   return rest;
 }
 
+export {
+  CATALOG_VERSION,
+  catalogFingerprint,
+  PROTOCOL_VERSION,
+  type ActionEnvelope,
+  type ActionResultPayload,
+  type ClientCapabilities,
+  type IntelligentUIArchive,
+  type UrlPolicy,
+} from "../shared/types.ts";
 export { buildModelMessages, buildSystemPrompt } from "./prompt.ts";
-export type { ActionDoc, BuildPromptOptions, ChatMessage, DataBindingDoc, StateSnapshotMap } from "./prompt.ts";
+export type {
+  ActionDoc,
+  BuildModelMessagesOptions,
+  BuildPromptOptions,
+  ChatMessage,
+  DataBindingDoc,
+  StateSnapshotMap,
+} from "./prompt.ts";
 export { CATALOG, DESIGN_TOKENS, defineCatalog, defineComponent, extendCatalog } from "./catalog.ts";
 export { autoFixMdx, formatValidationFeedback, stripOuterCodeFence, validateMdx } from "./validate.ts";
 export type { ValidateOptions, ValidationIssue, ValidationResult, ValidationSeverity } from "./validate.ts";

@@ -259,7 +259,9 @@ async function startScenario(id: string, userText?: string) {
           showToast(`已复制：${String(payload)}`);
         }
         if (name === "issueNewTurn") startScenario(currentId, String(payload));
-        if (name === "openUrl") window.open(String(payload), "_blank", "noopener");
+        if (name === "openUrl" && renderer?.isAllowedUrl(String(payload), "link")) {
+          window.open(String(payload), "_blank", "noopener,noreferrer");
+        }
       },
       onError(message) {
         const note = document.createElement("div");
@@ -267,6 +269,9 @@ async function startScenario(id: string, userText?: string) {
         note.dataset.testid = "runtime-error";
         note.textContent = message;
         assistant.append(note);
+        if (latest.fallbackMarkdown && !surface.childElementCount) {
+          renderer?.renderFallbackMarkdown(latest.fallbackMarkdown);
+        }
       },
       onRecover() {
         renderer?.reset();

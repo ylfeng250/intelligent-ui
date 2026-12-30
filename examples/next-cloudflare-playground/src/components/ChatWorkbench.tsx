@@ -25,7 +25,11 @@ import {
   Sun,
   AlertCircle,
 } from "lucide-react";
-import type { IncomingStreamEvent, IntelligentUIAction } from "intelligent-ui/client";
+import {
+  detectClientCapabilities,
+  type IncomingStreamEvent,
+  type IntelligentUIAction,
+} from "intelligent-ui/client";
 import { IntelligentUIView } from "./IntelligentUIView";
 
 type ProviderPresetId = "openai" | "deepseek" | "openrouter" | "siliconflow" | "groq" | "custom";
@@ -402,11 +406,22 @@ export function ChatWorkbench() {
         streaming: true,
       };
 
-      const historyPayload = [...turns, userTurn].map((t) => ({
-        id: t.id,
-        role: t.role,
-        content: t.content,
-      }));
+      const historyPayload = [...turns, userTurn].map((t) => {
+        const turnBindings: Record<string, unknown> = {};
+        if (t.role === "assistant" && t.tools?.length) {
+          for (const tool of t.tools) {
+            if (tool.bindAs && tool.data !== undefined) {
+              turnBindings[tool.bindAs] = tool.data;
+            }
+          }
+        }
+        return {
+          id: t.id,
+          role: t.role,
+          content: t.content,
+          ...(Object.keys(turnBindings).length ? { bindings: turnBindings } : {}),
+        };
+      });
 
       setTurns((prev) => [...prev, userTurn, assistantTurn]);
       setInput("");
@@ -422,6 +437,7 @@ export function ChatWorkbench() {
             messages: historyPayload,
             wireMode,
             genuiStateSnapshots: snapshotsRef.current,
+            capabilities: detectClientCapabilities({ theme }),
             apiConfig: {
               baseUrl: apiConfig.baseUrl,
               apiKey: apiConfig.apiKey,
@@ -544,7 +560,12 @@ export function ChatWorkbench() {
       } else if (action.name === "issueNewTurn") {
         void sendMessage(String(action.payload));
       } else if (action.name === "openUrl") {
-        window.open(String(action.payload), "_blank", "noopener");
+        const targetUrl = String(action.payload);
+        if (/^https?:\/\//i.test(targetUrl)) {
+          window.open(targetUrl, "_blank", "noopener,noreferrer");
+        }
+      } else {
+        showToast(`已执行动作 ${action.name}`);
       }
     },
     [sendMessage, showToast],

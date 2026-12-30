@@ -34,7 +34,11 @@ Standard Markdown prose can be mixed freely with interactive components in the s
 | `**bold**` | `<bold>` | Inline bold |
 | `*italic*` | `<italic>` | Inline italic |
 | `` `code` `` | `<code>` | Inline monospace |
-| `- item` / `* item` / `1. item` | `<list><item>...</item></list>` | Unordered or ordered list |
+| `[label](https://...)` | `<link href="...">` | Safe inline hyperlink (`https` / `http` / `mailto` / relative) |
+| ```` ```lang ... ``` ```` | `<codeblock lang code/>` | Multi-line fenced code block (braces & `<T>` inside fences are never parsed as JSX) |
+| `> Quote` | `<blockquote>` | Markdown blockquote |
+| `\| a \| b \|` + `\|---\|---\|` | `<table columns rows/>` | GFM pipe table |
+| `- item` / `* item` / `1. item` | `<list><item>...</item></list>` | Unordered or ordered list (including nested indented sub-lists) |
 
 > **Never wrap the whole response in an outer ```` ```mdx ```` code fence.** If an LLM accidentally does, `autoFixMdx()` strips it and `validateMdx()` emits an `outer_code_fence` warning.
 
