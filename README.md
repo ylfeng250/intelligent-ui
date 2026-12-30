@@ -8,6 +8,8 @@
 
 Live Demo: **[https://ui.hopev5.com](https://ui.hopev5.com)** (desktop & mobile responsive — includes flagship product SKU cards, 3-column shopping shelves, Kyoto ryokan booking cards, `<AppBlock>` interactive polyrhythm visualizer, and host thinking/tool-call integration demos).
 
+Docs: **[Syntax & Component Reference](./docs/syntax.md)** · **[Architecture Boundary](./docs/architecture.md)**
+
 ---
 
 ## Architecture Boundary (Read First)
@@ -213,6 +215,8 @@ scripts/
   eval-benchmark.ts  # 12-brief live LLM benchmark (pass@1, 24-char chunk streaming, blank-screen rate, interactivity)
 docs/
   architecture.md    # SDK vs. Host Agent responsibility boundary
+  syntax.md          # Complete MDX/DIL syntax, tokens, catalog & validation reference
+  syntax.zh-CN.md    # Syntax reference (Chinese)
 examples/
   openai-server.ts
   react-client.tsx

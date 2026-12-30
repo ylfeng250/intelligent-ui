@@ -8,6 +8,8 @@
 
 在线体验：**[https://ui.hopev5.com](https://ui.hopev5.com)**（已适配桌面端与移动端，含旗舰耳机商品卡、3 列桌面好物货架、京都旅馆预订卡、AppBlock 复节奏可视化，以及宿主思考/工具卡片集成演示）
 
+文档：**[语法与组件规范](./docs/syntax.zh-CN.md)** · **[架构边界说明](./docs/architecture.md)**
+
 ---
 
 ## 架构边界（重要）
@@ -203,6 +205,8 @@ scripts/
   eval-benchmark.ts # 12 题真模型评测套件（pass@1 / 24 字符流式切片 / 白屏率 / 交互自检）
 docs/
   architecture.md # SDK vs 宿主 Agent 职责边界说明
+  syntax.md       # 完整 MDX/DIL 语法、设计令牌、组件目录与校验规范（英文）
+  syntax.zh-CN.md # 完整 MDX/DIL 语法、设计令牌、组件目录与校验规范（中文）
 examples/
   openai-server.ts
   react-client.tsx
