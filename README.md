@@ -1,34 +1,115 @@
+<div align="center">
+
 # Intelligent UI
 
-<p align="left">
-  <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
+**Open-source Interactive Markdown / MDX UI Engine inspired by ChatGPT's Intelligent UI**
+
+A2UI-superset component catalog · Schema-driven MDX prompt compiler · Streaming partial repair · Static validator & CLI · Isolated Web Worker sandbox · Zero runtime dependencies
+
+<p>
+  <a href="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/ylfeng250/intelligent-ui/releases"><img src="https://img.shields.io/github/v/release/ylfeng250/intelligent-ui?color=0f766e" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg" alt="Node.js >= 22.18" />
+  <img src="https://img.shields.io/badge/dependencies-0-teal.svg" alt="Zero Runtime Dependencies" />
 </p>
 
-> Open-source **Interactive Markdown / MDX UI Engine** inspired by ChatGPT's Intelligent UI: an A2UI-superset component catalog, schema-driven MDX prompt generator, streaming compiler, static validator + CLI, isolated Web Worker sandbox runtime, and framework-agnostic client SDK.
+<p>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
+  <a href="https://ui.hopev5.com">Live Demo</a> ·
+  <a href="./docs/syntax.md">Syntax Reference</a> ·
+  <a href="./docs/architecture.md">Architecture</a> ·
+  <a href="./CHANGELOG.md">Changelog</a>
+</p>
 
-Live Demo: **[https://ui.hopev5.com](https://ui.hopev5.com)** (desktop & mobile responsive — includes flagship product SKU cards, 3-column shopping shelves, Kyoto ryokan booking cards, `<AppBlock>` interactive polyrhythm visualizer, and host thinking/tool-call integration demos).
-
-Docs: **[Syntax & Component Reference](./docs/syntax.md)** · **[Architecture Boundary](./docs/architecture.md)**
-
----
-
-## Architecture Boundary (Read First)
-
-`intelligent-ui` is deliberately scoped as an **enhanced Markdown / MDX interactive rendering engine** (a drop-in upgrade for `<ReactMarkdown />`). It **never defines or locks you into an upstream Agent protocol**. See [`docs/architecture.md`](./docs/architecture.md) for full details.
-
-- **The SDK owns exactly 5 things**:
-  1. `intelligent-ui/catalog` — A strict superset of the Google A2UI Basic Catalog (all 18 A2UI primitives + `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `cite`, `AsyncImage`, and `AppBlock`), extensible via `extendCatalog`.
-  2. `intelligent-ui/prompt` — `buildSystemPrompt()` compiles MDX/DIL prompt instructions straight from your catalog; `buildModelMessages()` preserves original assistant MDX verbatim (protecting Prompt Cache) and appends `genui_state_snapshots` only to the latest user turn.
-  3. `intelligent-ui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide static syntax, catalog, enum, hook, and forbidden-identifier security checks plus LLM self-correction prompts (also exposed via the zero-dependency `intelligent-ui` CLI).
-  4. `intelligent-ui/server` — `createStreamCompiler()` consumes **only** plain text deltas (`push(delta: string)`) and optional read-only data bindings (`setBinding(name, data)`), leaving your SSE/WebSocket/gRPC transport untouched.
-  5. `intelligent-ui/client` — `createIntelligentUISurface()` executes UI code inside a locked-down Web Worker sandbox, performs flicker-free in-place DOM updates, and exposes only `onStateChange` and `onAction`.
-- **Your Host App / Agent Framework stays in full control of**: thinking/reasoning blocks (`thinking`), tool-call cards (`tool_call` / `tool_result`), citations, authentication, and wire framing. Render thinking and tool cards with your own components in `message.parts[]`, and drop `<IntelligentUISurface />` where `<ReactMarkdown />` used to live. To bind authoritative tool results (prices, inventory, hotel rates) into the UI without hallucination, simply call `compiler.setBinding("product", toolResult)`.
-
-*(Note: The thinking/tool trace bar in this repo's demo app lives strictly in the demo host layer [`src/app/agent-trace.ts`](./src/app/agent-trace.ts) as an integration example and is not part of the SDK.)*
+</div>
 
 ---
 
-## 1. Server Integration (Embed Inside Your Existing Agent Loop)
+## Live Preview
+
+Try all 32 interactive scenarios (flagship SKU product cards, 3-column shopping shelves, Kyoto ryokan booking cards, `<AppBlock>` polyrhythm visualizer, and host thinking/tool integration demos) at **[https://ui.hopev5.com](https://ui.hopev5.com)**.
+
+<table>
+  <tr>
+    <td width="72%" align="center">
+      <img src="./docs/images/desktop-preview.png" alt="Intelligent UI Desktop Playground" />
+      <br /><sub>Desktop Playground — Live MDX streaming, source inspector & 0-model-call local state</sub>
+    </td>
+    <td width="28%" align="center">
+      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI Mobile Responsive View" />
+      <br /><sub>Mobile Responsive Layout</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## How It Works
+
+```mermaid
+flowchart LR
+  LLM["LLM Token Stream<br/>(Markdown + MDX + useState)"] -->|text deltas| SC["intelligent-ui/server<br/>repairPartial + compileDil"]
+  Tools["Host Tool Results"] -->|setBinding| SC
+  SC -->|"JS + incremental constants<br/>+ fallbackMarkdown"| Wire["Host Transport<br/>(SSE / WS / gRPC)"]
+  Wire -->|"ui_patch"| Worker["Web Worker Sandbox<br/>Lockdown + 800ms Watchdog"]
+  Worker -->|"5 UI Ops<br/>CREATE/SET/APPEND/REMOVE/TEXT"| DOM["In-Place DOM Renderer<br/>Zero-Flicker Patching"]
+  DOM -->|"onStateChange / onAction"| Host["Host App<br/>State Store + Next Turn"]
+```
+
+### Architecture Boundary (Read First)
+
+`intelligent-ui` is deliberately scoped as an **enhanced Markdown / MDX interactive rendering engine** — a drop-in upgrade for `<ReactMarkdown />`. It **never defines or locks you into an upstream Agent protocol**. See [`docs/architecture.md`](./docs/architecture.md).
+
+- **The SDK owns 5 focused modules**:
+  1. `intelligent-ui/catalog` — Strict superset of the Google A2UI Basic Catalog (all 18 A2UI primitives + `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `cite`, `AsyncImage`, and `AppBlock`), extensible via `extendCatalog`.
+  2. `intelligent-ui/prompt` — `buildSystemPrompt()` compiles MDX/DIL instructions straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache) and appends `genui_state_snapshots` only to the latest user turn.
+  3. `intelligent-ui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide static syntax, catalog, enum, hook, and forbidden-identifier checks plus LLM self-correction prompts (also exposed via the `intelligent-ui` CLI).
+  4. `intelligent-ui/server` — `createStreamCompiler()` consumes **only** raw text deltas (`push(delta: string)`) and optional read-only data bindings (`setBinding(name, data)`), leaving your SSE/WebSocket/gRPC protocol untouched.
+  5. `intelligent-ui/client` — `createIntelligentUISurface()` executes compiled UI in an isolated Web Worker sandbox, performs flicker-free in-place DOM updates, and exposes only `onStateChange` and `onAction`.
+- **Your Host App / Agent Framework stays in full control of**: thinking/reasoning blocks (`thinking`), tool-call cards (`tool_call` / `tool_result`), citations, authentication, and wire framing. Render thinking and tool cards with your own components in `message.parts[]`, and drop `<IntelligentUISurface />` where `<ReactMarkdown />` used to live.
+
+*(Note: The thinking/tool trace bar in this repository's demo playground lives strictly in [`src/app/agent-trace.ts`](./src/app/agent-trace.ts) as an integration example and is not part of the SDK.)*
+
+---
+
+## Comparison with Other Generative UI Approaches
+
+| Dimension | **Intelligent UI** | Google A2UI | Vercel `json-render` | Thesys OpenUI |
+| --- | --- | --- | --- | --- |
+| Authoring format | **Streaming MDX + `useState`** (or DIL) | JSONL flat adjacency list | JSON / JSON Patch spec | Compact DSL (`openui-lang`) |
+| Natural prose + UI interleaving | **Native Markdown + JSX in one stream** | Separate surface messages | Component tree | DSL tree |
+| Local reactive state (0 LLM calls) | **Built-in `useState` + derived JS** | JSON Pointer data model | State bindings | Limited interactive state |
+| Catalog coverage | **Strict 18/18 A2UI superset + 16 extras** | 18 Basic Catalog primitives | User-defined Zod catalog | Built-in React library |
+| Static validator & CLI | **`validateMdx` / `autoFixMdx` / CLI** | Schema validation retries | `validateSpec` / `autoFixSpec` | Parser validation |
+| Custom visual escape hatch | **`<AppBlock>` isolated `srcdoc` iframe** | Custom component registry | Custom component registry | Custom component registry |
+| Runtime dependencies | **0** | Framework adapters | React + Zod | React + runtime |
+
+---
+
+## Benchmark Snapshot (12-Brief Live LLM Eval)
+
+Evaluated with [`scripts/eval-benchmark.ts`](./scripts/eval-benchmark.ts) across 12 canonical, complex, and restraint briefs (`contact-form`, `dashboard`, `simple-table`, `chart-with-data`, `pricing-calc`, `product-card`, `hotel-booking`, `order-checkout`, `kanban-checklist`, `settings-panel`, `weather-compare`, `plain-qa-restraint`) on `deepseek-flash` (`thinking: disabled`):
+
+| Metric | Result |
+| --- | --- |
+| **Strict `pass@1`** (schema + compile + render + interactive) | **100% (12 / 12)** |
+| **Blank screen rate** | **0% (0 / 12)** |
+| **Average completion tokens** | **663 tokens** (`simple-table`: 450, `contact-form`: 639, `dashboard`: 653) |
+| **Average server compile latency** | **0.16 ms / chunk** |
+| **Mid-stream 24-char chunk crashes** | **0** (with streaming `const`/`let`/`var` line guard) |
+
+Run the suite yourself against any OpenAI-compatible endpoint:
+
+```bash
+DEEPSEEK_API_KEY=sk-xxx npm run eval
+```
+
+---
+
+## Quick Start
+
+### 1. Server Integration (Embed Inside Your Existing Agent Loop)
 
 ```ts
 import {
@@ -88,11 +169,9 @@ for (const tail of await compiler.finish()) {
 }
 ```
 
-For simple text-only streams, use the convenience helper `toSseResponse(createIntelligentUIStream(textAsyncIterable, options))`. See [`examples/openai-server.ts`](./examples/openai-server.ts) for a complete runnable server example.
+For simple text-only streams, use `toSseResponse(createIntelligentUIStream(textAsyncIterable, options))`. See [`examples/openai-server.ts`](./examples/openai-server.ts) for a full runnable example.
 
----
-
-## 2. Client SDK Integration (Drop-In Markdown Replacement)
+### 2. Client SDK Integration (Drop-In Markdown Replacement)
 
 ```ts
 import {
@@ -127,25 +206,21 @@ surface.pushEvent(uiPatch);
 
 See [`examples/react-client.tsx`](./examples/react-client.tsx) for a React wrapper example.
 
----
-
-## 3. Static Validation, Auto-Fix & CLI
-
-`intelligent-ui/validate` provides static verification and LLM self-repair helpers comparable to Vercel `json-render`'s `validateSpec`/`autoFixSpec` and Google A2UI's validation retry loop:
+### 3. Static Validation, Auto-Fix & CLI
 
 ```ts
 import { validateMdx, autoFixMdx, formatValidationFeedback } from "intelligent-ui/validate";
 
-const { source } = autoFixMdx(llmOutput); // Strips accidental outer ```mdx fences & closes dangling tags
+const { source } = autoFixMdx(llmOutput); // Strips outer ```mdx fences & closes dangling tags
 const result = validateMdx(source, { strict: false });
 
 if (!result.ok) {
-  // Feed concise, structured diagnostics straight back to the LLM for a retry turn
+  // Feed structured diagnostics straight back to the LLM for a self-repair retry
   const retryPrompt = formatValidationFeedback(result);
 }
 ```
 
-Built-in zero-dependency CLI (ideal for CI gates and prompt inspection):
+Built-in zero-dependency CLI (ready for CI gates and local prompt inspection):
 
 ```bash
 # Validate an MDX file or stdin (exits 0 on pass, 1 on failure)
@@ -156,40 +231,34 @@ cat response.mdx | npx intelligent-ui validate --stdin --fix --json
 npx intelligent-ui prompt --format mdx
 ```
 
-**Checks included**: outer code fence detection, tag and `{#if}`/`{#each}` block balance, catalog component allowlist, prop name / literal type / design-token enum validation (`invalid_enum`), JS expression & compiled-program syntax checks, static forbidden-identifier security linting (`fetch`, `window`, `document`, `eval`, etc., including inside template-literal `${...}` expressions), duplicate `useState` keys, and conditional hook checks.
+See the full **[Syntax & Validation Reference](./docs/syntax.md)** for every component, design token, and diagnostic code.
 
 ---
 
-## 4. Wire Modes & Security Model
+## Wire Modes & Defense-in-Depth Security
 
 | Capability | Server-Compiled Mode (`wireMode: "compile"`, default) | Lightweight MDX Mode (`wireMode: "mdx"`) |
 | --- | --- | --- |
 | Wire payload | Compiled JS on structure changes + incremental `constants` on prose growth + `fallbackMarkdown` | Repaired MDX source + `appData` (0 B JS) |
-| Cross-platform | Clients (Web / iOS / Android) need no MDX parser — they only apply 5 minimal UI ops | Client evaluates repaired MDX locally |
-| Fault isolation | Compiler wraps expressions in `__dilSafe(...)`; a single broken node never blanks the page | Per-expression runtime `try/catch` isolation |
+| Cross-platform | Clients (Web / iOS / Android) need no MDX parser — they only apply 5 UI ops | Client evaluates repaired MDX locally |
+| Fault isolation | Expressions wrapped in `__dilSafe(...)`; one broken node never blanks the page | Per-expression runtime `try/catch` isolation |
 
-**Defense-in-depth security**:
-- Strict catalog allowlist stripping unknown tags, props, and invalid literal types/enums
-- Web Worker runtime locks down network/storage/timer globals and runs `Object.freeze` on core prototypes
-- 800ms execution watchdog automatically rolls back or degrades gracefully to `fallbackMarkdown`
-- `<AppBlock>` renders custom interactive HTML/SVG/Canvas inside a `sandbox="allow-scripts"` `srcdoc` iframe with no same-origin privileges and isolated `CSP: default-src 'none'`
+Five independent security layers protect host pages: catalog allowlist, static security linting, locked-down Web Worker (`Object.freeze` + shadowed globals), 800ms watchdog with `fallbackMarkdown` degradation, and `sandbox="allow-scripts"` `srcdoc` `<AppBlock>` iframes (`CSP: default-src 'none'`). Full threat model in [`SECURITY.md`](./SECURITY.md).
 
 ---
 
-## Local Development, Tests & Benchmarks
+## Local Development & Verification
 
 Requires **Node.js >= 22.18** (native TypeScript execution, zero runtime dependencies).
 
 ```bash
 npm install
-npm run dev       # Start local demo playground at http://127.0.0.1:5178
-npm test          # Full unit test suite (compiler, runtime, streaming, persistence, validator & CLI, A2UI superset, SDK)
-npm run boundary  # 19 boundary cases across 6 categories
-npm run edge      # Edge-case & watchdog recovery suite
-npm run build     # Build production bundle
-
-# 12-brief live LLM benchmark aligned with A2UI / json-render / OpenUI metrics
-DEEPSEEK_API_KEY=sk-xxx npm run eval
+npm run dev        # Local demo playground at http://127.0.0.1:5178
+npm run typecheck  # Strict TypeScript check (tsc --noEmit)
+npm test           # 40 unit & CLI tests
+npm run boundary   # 19 boundary cases across 6 categories
+npm run edge       # Edge-case & watchdog recovery checks
+npm run build      # Production bundle
 ```
 
 ---
@@ -209,14 +278,15 @@ src/
   compiler/          # Streaming partial repair, DIL/MDX parser, compiler (including AppBlock passthrough)
   runtime/           # Sandbox lockdown, React-like reconciler, MDX evaluator, Worker host & watchdog
   renderer/          # Flicker-free in-place DOM renderer, custom component hooks, AppBlock host, Markdown fallback
-  app/               # Demo host app (includes DemoAgentTraceView showing host thinking/tool composition)
+  app/               # Demo playground host app (includes DemoAgentTraceView)
   mock/              # 32 showcase, boundary, and benchmark scenarios
 scripts/
-  eval-benchmark.ts  # 12-brief live LLM benchmark (pass@1, 24-char chunk streaming, blank-screen rate, interactivity)
+  eval-benchmark.ts  # 12-brief live LLM benchmark suite
 docs/
   architecture.md    # SDK vs. Host Agent responsibility boundary
   syntax.md          # Complete MDX/DIL syntax, tokens, catalog & validation reference
   syntax.zh-CN.md    # Syntax reference (Chinese)
+  images/            # Desktop & mobile preview screenshots
 examples/
   openai-server.ts
   react-client.tsx
@@ -224,6 +294,9 @@ examples/
 
 ---
 
-## License
+## Contributing & License
 
-[MIT](./LICENSE)
+- Contributions are welcome — please read [`CONTRIBUTING.md`](./CONTRIBUTING.md) first.
+- Security disclosures: [`SECURITY.md`](./SECURITY.md).
+- Release history: [`CHANGELOG.md`](./CHANGELOG.md).
+- Licensed under the [MIT License](./LICENSE).

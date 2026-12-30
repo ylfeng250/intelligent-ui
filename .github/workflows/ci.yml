@@ -16,18 +16,26 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ["22", "24"]
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: ${{ matrix.node-version }}
           cache: npm
 
       - name: Install dependencies
         run: npm ci
+
+      - name: Typecheck (strict TypeScript)
+        run: npm run typecheck
 
       - name: Run unit tests
         run: npm test
@@ -37,6 +45,11 @@ jobs:
 
       - name: Run edge case suite
         run: npm run edge
+
+      - name: CLI smoke check
+        run: |
+          node bin/intelligent-ui.mjs --version
+          printf 'const [n, setN] = useState(1)\n<button onClick={() => setN(n + 1)}>Add</button>\n' | node bin/intelligent-ui.mjs validate --stdin
 
       - name: Build production bundle
         run: npm run build

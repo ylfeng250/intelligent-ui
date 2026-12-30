@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { compileDil } from "../src/compiler/index.ts";
@@ -122,9 +123,10 @@ test("validateMdx catches unclosed control blocks, unterminated tags, and JS syn
 });
 
 test("CLI validate and prompt subcommands work end-to-end", () => {
+  const pkgVersion = (JSON.parse(readFileSync(resolve("package.json"), "utf8")) as { version: string }).version;
   const ver = spawnSync("node", [CLI, "--version"], { encoding: "utf8" });
   assert.equal(ver.status, 0);
-  assert.equal(ver.stdout.trim(), "0.3.0");
+  assert.equal(ver.stdout.trim(), pkgVersion);
 
   const valid = spawnSync("node", [CLI, "validate", "--stdin"], {
     input: 'const [n, setN] = useState(1)\n<button onClick={() => setN(n + 1)}>Add</button>',
@@ -154,10 +156,10 @@ test("CLI validate and prompt subcommands work end-to-end", () => {
   assert.ok(prompt.stdout.includes("useState"));
 });
 
-test("all non-boundary demo scenarios pass compileDil without invalid_enum diagnostics", () => {
-  const nonBoundary = SCENARIOS.filter((s) => s.group !== "boundary");
-  assert.ok(nonBoundary.length >= 10);
-  for (const s of nonBoundary) {
+test("all non-edge demo scenarios pass compileDil without invalid_enum diagnostics", () => {
+  const demoScenarios = SCENARIOS.filter((s) => s.group !== "edge");
+  assert.ok(demoScenarios.length >= 10);
+  for (const s of demoScenarios) {
     const compiled = compileDil(s.dil, { format: s.format ?? "dil", bindings: s.bindings ?? {} });
     const badEnums = compiled.diagnostics.filter((d) => d.code === "invalid_enum");
     assert.deepEqual(badEnums, [], `Scenario ${s.id} has invalid_enum: ${JSON.stringify(badEnums)}`);

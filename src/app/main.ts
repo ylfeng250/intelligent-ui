@@ -279,7 +279,7 @@ async function startScenario(id: string, userText?: string) {
     for (const part of parts) {
       const line = part.replace(/^data:\s*/, "");
       if (!line) continue;
-      handleEvent(JSON.parse(line) as StreamEvent & { compiled?: CompiledProgram; kind?: string; stats?: { bytes: number } });
+      handleEvent(JSON.parse(line) as Parameters<typeof handleEvent>[0]);
     }
   }
 }
@@ -291,7 +291,7 @@ function handleEvent(event: StreamEvent & {
   compiled?: CompiledProgram;
   prepared?: { repairedSource: string; recoveryDiagnostics: CompiledProgram["recoveryDiagnostics"]; diagnostics: CompiledProgram["diagnostics"]; appData: AppData };
   kind?: string;
-  stats?: { bytes: number; updates: number };
+  stats?: { bytes: number; updates?: number };
 }) {
   if (event.o === "add") return;
   if (event.kind === "thinking" && event.thinking) {

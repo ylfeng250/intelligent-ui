@@ -1,18 +1,63 @@
+<div align="center">
+
 # Intelligent UI
 
-<p align="left">
-  <a href="./README.md">English</a> | <strong>简体中文</strong>
+**受 ChatGPT Intelligent UI 启发的开源交互式 Markdown / MDX 渲染引擎**
+
+Google A2UI 严格超集目录 · Schema 驱动提示词编译器 · 流式半成品修补 · 静态校验与 CLI · Web Worker 隔离沙箱 · 零运行时依赖
+
+<p>
+  <a href="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/ylfeng250/intelligent-ui/releases"><img src="https://img.shields.io/github/v/release/ylfeng250/intelligent-ui?color=0f766e" alt="Release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg" alt="Node.js >= 22.18" />
+  <img src="https://img.shields.io/badge/dependencies-0-teal.svg" alt="Zero Runtime Dependencies" />
 </p>
 
-> Open-source **Interactive Markdown / MDX UI Engine** inspired by ChatGPT's Intelligent UI: A2UI-superset component catalog, schema-driven MDX prompt generator, streaming compiler, static validator + CLI, isolated sandbox runtime, and framework-agnostic client SDK.
+<p>
+  <a href="./README.md">English</a> · <strong>简体中文</strong> ·
+  <a href="https://ui.hopev5.com">在线体验</a> ·
+  <a href="./docs/syntax.zh-CN.md">语法规范</a> ·
+  <a href="./docs/architecture.md">架构边界</a> ·
+  <a href="./CHANGELOG.md">更新日志</a>
+</p>
 
-在线体验：**[https://ui.hopev5.com](https://ui.hopev5.com)**（已适配桌面端与移动端，含旗舰耳机商品卡、3 列桌面好物货架、京都旅馆预订卡、AppBlock 复节奏可视化，以及宿主思考/工具卡片集成演示）
-
-文档：**[语法与组件规范](./docs/syntax.zh-CN.md)** · **[架构边界说明](./docs/architecture.md)**
+</div>
 
 ---
 
-## 架构边界（重要）
+## 在线预览
+
+在线体验站 **[https://ui.hopev5.com](https://ui.hopev5.com)**（已适配桌面端与移动端，内置 32 个场景：旗舰耳机 SKU 商品卡、3 列桌面好物货架、京都旅馆预订卡、`<AppBlock>` 复节奏可视化，以及宿主思考/工具卡片集成演示）。
+
+<table>
+  <tr>
+    <td width="72%" align="center">
+      <img src="./docs/images/desktop-preview.png" alt="Intelligent UI 桌面端演示站" />
+      <br /><sub>桌面端演示站 — 流式 MDX 渲染、源码/性能检查器与 0 次模型调用本地交互</sub>
+    </td>
+    <td width="28%" align="center">
+      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI 移动端适配视图" />
+      <br /><sub>移动端自适应布局</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 架构总览
+
+```mermaid
+flowchart LR
+  LLM["大模型文本流<br/>(Markdown + MDX + useState)"] -->|文本增量 delta| SC["intelligent-ui/server<br/>repairPartial + compileDil"]
+  Tools["宿主工具返回真值"] -->|setBinding| SC
+  SC -->|"编译 JS + 增量 constants<br/>+ fallbackMarkdown"| Wire["宿主传输协议<br/>(SSE / WS / gRPC)"]
+  Wire -->|"ui_patch"| Worker["Web Worker 隔离沙箱<br/>原型冻结 + 800ms 看门狗"]
+  Worker -->|"5 条最小 UI Ops<br/>CREATE/SET/APPEND/REMOVE/TEXT"| DOM["原地更新 DOM 渲染器<br/>零闪烁补丁"]
+  DOM -->|"onStateChange / onAction"| Host["宿主应用<br/>状态旁路持久化 + 下一轮对话"]
+```
+
+### 架构边界（重要）
 
 本库定位非常纯粹：**一个「增强版 Markdown / MDX 交互渲染引擎」**（原位替代 `<ReactMarkdown />`），**绝不定义或绑死上游 Agent 协议**。详见 [`docs/architecture.md`](./docs/architecture.md)。
 
@@ -24,11 +69,47 @@
   5. `intelligent-ui/client`：`createIntelligentUISurface()` 在沙箱 Worker 中运行并原地无闪烁渲染 DOM，只向外暴露 `onStateChange` 与 `onAction`。
 - **宿主应用 / Agent 框架继续完全掌控**：思考过程（`thinking`）、工具调用卡片（`tool_call` / `tool_result`）、来源引用、鉴权与传输协议。在你的消息 `parts[]` 渲染列表里，思考和工具由宿主自己画，文本块原位放 `<IntelligentUISurface />` 即可；如需让 UI 引用工具返回的真实价格/库存，调用一次 `compiler.setBinding("product", toolResult)` 即可零耦合打通。
 
-*(注：本仓库演示页中的思考过程与工具调用条位于演示宿主层 `src/app/agent-trace.ts`，仅作为集成范例，不属于 SDK。)*
+*(注：本仓库演示页中的思考过程与工具调用条位于演示宿主层 [`src/app/agent-trace.ts`](./src/app/agent-trace.ts)，仅作为集成范例，不属于 SDK。)*
 
 ---
 
-## 一、服务端接入（嵌入你已有的 Agent 流循环）
+## 与主流生成式 UI 方案对比
+
+| 维度 | **Intelligent UI** | Google A2UI | Vercel `json-render` | Thesys OpenUI |
+| --- | --- | --- | --- | --- |
+| 描述格式 | **流式 MDX + `useState`**（兼容 DIL） | JSONL 扁平邻接表 | JSON / JSON Patch | 紧凑 DSL（`openui-lang`） |
+| 正文与 UI 混排 | **同一流内原生 Markdown + JSX 混排** | 独立 Surface 消息 | 组件树 | DSL 树 |
+| 本地响应式状态（0 模型调用） | **原生 `useState` + 派生表达式** | JSON Pointer 数据模型 | 状态绑定 | 有限交互状态 |
+| 组件目录覆盖 | **18/18 A2UI 严格超集 + 16 扩展组件** | 18 个 Basic Catalog 原语 | 自定义 Zod 目录 | 内置 React 组件库 |
+| 静态校验与 CLI | **`validateMdx` / `autoFixMdx` / CLI** | Schema 校验重试 | `validateSpec` / `autoFixSpec` | 解析器校验 |
+| 自定义可视化逃生舱 | **`<AppBlock>` 隔离 `srcdoc` iframe** | 自定义组件注册 | 自定义组件注册 | 自定义组件注册 |
+| 运行时依赖 | **0 依赖** | 框架适配器 | React + Zod | React + 运行时 |
+
+---
+
+## 实测基准（12 题真模型评测）
+
+使用 [`scripts/eval-benchmark.ts`](./scripts/eval-benchmark.ts) 在 `deepseek-flash`（关闭思考）下运行 12 道覆盖经典表单、仪表盘、电商商品卡、酒店预订、核对清单与纯问答克制的评测集：
+
+| 指标 | 实测结果 |
+| --- | --- |
+| **严格 `pass@1`**（目录校验 + 编译 + 渲染 + 本地交互） | **100%（12 / 12）** |
+| **白屏率** | **0%（0 / 12）** |
+| **平均输出 Token** | **663 tokens**（`simple-table`: 450、`contact-form`: 639、`dashboard`: 653） |
+| **服务端单次编译耗时** | **0.16 ms / chunk** |
+| **24 字符流式切片中间帧报错** | **0**（开启流式未换行 `const`/`let`/`var` 半行保护后） |
+
+本地复现评测（兼容任意 OpenAI 格式接口）：
+
+```bash
+DEEPSEEK_API_KEY=sk-xxx npm run eval
+```
+
+---
+
+## 快速接入
+
+### 一、服务端接入（嵌入你已有的 Agent 流循环）
 
 ```ts
 import {
@@ -87,11 +168,9 @@ for (const tail of await compiler.finish()) {
 }
 ```
 
-如果服务端只是纯文本流，也可以直接用便捷封装 `toSseResponse(createIntelligentUIStream(textAsyncIterable, options))`。完整示例见 [`examples/openai-server.ts`](./examples/openai-server.ts)。
+纯文本流可直接用 `toSseResponse(createIntelligentUIStream(textAsyncIterable, options))`。完整示例见 [`examples/openai-server.ts`](./examples/openai-server.ts)。
 
----
-
-## 二、前端 SDK 接入（原位替代 Markdown 渲染器）
+### 二、前端 SDK 接入（原位替代 Markdown 渲染器）
 
 ```ts
 import {
@@ -126,11 +205,7 @@ surface.pushEvent(uiPatch);
 
 React 封装示例见 [`examples/react-client.tsx`](./examples/react-client.tsx)。
 
----
-
-## 三、静态校验、自动修复与 CLI
-
-提供类似 `json-render` `validateSpec`/`autoFixSpec` 与 Google A2UI 校验反馈闭环的静态工具链（`intelligent-ui/validate`）：
+### 三、静态校验、自动修复与 CLI
 
 ```ts
 import { validateMdx, autoFixMdx, formatValidationFeedback } from "intelligent-ui/validate";
@@ -155,11 +230,11 @@ cat response.mdx | npx intelligent-ui validate --stdin --fix --json
 npx intelligent-ui prompt --format mdx
 ```
 
-校验维度包括：外层代码围栏检测、标签与 `{#if}`/`{#each}` 括号平衡、Catalog 组件白名单 / 属性名 / 字面量类型 / 设计令牌枚举值（`invalid_enum`）、JS 表达式与编译产物语法检查、`fetch`/`window`/`document`/`eval` 等禁用标识符静态扫描（支持模板字符串 `${...}` 内部穿透检测）、`useState` 重复 key 与条件分支内调用检查。
+完整语法、设计令牌、组件目录与 12 项诊断码详见 **[语法与组件规范](./docs/syntax.zh-CN.md)**。
 
 ---
 
-## 四、架构模式与安全边界
+## 架构模式与五层安全防线
 
 | 能力 | 服务端编译模式（`wireMode: "compile"`，默认推荐） | 轻量直传模式（`wireMode: "mdx"`） |
 | --- | --- | --- |
@@ -167,53 +242,29 @@ npx intelligent-ui prompt --format mdx
 | 跨端复用 | 客户端（Web / iOS / Android）无需带 MDX 解析器，仅消费 5 条 UI Ops | 客户端需带 MDX 解析器 |
 | 错误隔离 | 编译期自动包裹 `__dilSafe(...)`，单节点报错不影响整页 | 运行时表达式 `try/catch` 隔离 |
 
-**安全机制**：目录白名单校验 + Worker 剥离网络/存储/定时器并 `Object.freeze` 核心原型链 + 800ms 看门狗与 `fallbackMarkdown` 自动降级 + `<AppBlock>` 无同源权限 `sandbox="allow-scripts"` `srcdoc` iframe（独立 `CSP: default-src 'none'`）。
+五层纵深安全防御：Catalog 白名单剥离 + 静态安全扫描 + Worker 原型链冻结与全局剥离 + 800ms 看门狗与 `fallbackMarkdown` 自动降级 + `<AppBlock>` 无同源权限 `srcdoc` iframe（`CSP: default-src 'none'`）。详见 [`SECURITY.md`](./SECURITY.md)。
 
 ---
 
-## 本地运行与测试
+## 本地运行与验证
+
+需要 **Node.js >= 22.18**（原生 TypeScript 执行，零运行时依赖）。
 
 ```bash
 npm install
-npm run dev       # 启动本地演示站 http://127.0.0.1:5178
-npm test          # 全部单元测试（编译器、运行时、流式、持久化、校验器与 CLI、A2UI 超集、SDK）
-npm run boundary  # 6 大类 19 项边界用例套件
-npm run edge      # 极端边缘与看门狗恢复测试
-npm run build     # 构建生产产物
-# 对齐 A2UI / json-render / OpenUI 维度的 12 题实测基准（需配置 DEEPSEEK_API_KEY）
-DEEPSEEK_API_KEY=sk-xxx npm run eval
-```
-
-## 目录结构
-
-```text
-bin/
-  intelligent-ui.mjs # 零依赖 CLI（validate / prompt）
-src/
-  sdk/            # 开源 SDK 导出层（纯粹的 MDX 引擎，不含宿主 Agent 协议）
-    catalog.ts    # defineCatalog / extendCatalog / DESIGN_TOKENS（A2UI 严格超集）
-    prompt.ts     # buildSystemPrompt / buildModelMessages
-    validate.ts   # validateMdx / autoFixMdx / formatValidationFeedback
-    server.ts     # createStreamCompiler / createIntelligentUIStream / toSseResponse
-    client.ts     # createIntelligentUISurface / createIntelligentUIConversation
-  compiler/       # 流式修补器、DIL/MDX 解析器、编译器（含 AppBlock 透传）
-  runtime/        # 沙箱锁定、类 React 协调器、MDX 求值器、Worker 宿主与看门狗
-  renderer/       # 原地更新 DOM 渲染器、自定义组件钩子、AppBlock 宿主、Markdown 降级
-  app/            # 演示站宿主层（含 DemoAgentTraceView 演示如何组合思考/工具条）
-  mock/           # 32 个演示 / 边界 / 性能场景
-scripts/
-  eval-benchmark.ts # 12 题真模型评测套件（pass@1 / 24 字符流式切片 / 白屏率 / 交互自检）
-docs/
-  architecture.md # SDK vs 宿主 Agent 职责边界说明
-  syntax.md       # 完整 MDX/DIL 语法、设计令牌、组件目录与校验规范（英文）
-  syntax.zh-CN.md # 完整 MDX/DIL 语法、设计令牌、组件目录与校验规范（中文）
-examples/
-  openai-server.ts
-  react-client.tsx
+npm run dev        # 启动本地演示站 http://127.0.0.1:5178
+npm run typecheck  # 严格 TypeScript 类型检查（tsc --noEmit）
+npm test           # 40 项单元测试与 CLI 测试
+npm run boundary   # 6 大类 19 项边界用例套件
+npm run edge       # 极端边缘与看门狗恢复测试
+npm run build      # 构建生产产物
 ```
 
 ---
 
-## 开源协议
+## 参与贡献与开源协议
 
-[MIT](./LICENSE)
+- 欢迎提交 Issue 与 PR，请先阅读 [`CONTRIBUTING.md`](./CONTRIBUTING.md)。
+- 安全漏洞报告：[`SECURITY.md`](./SECURITY.md)。
+- 版本变更记录：[`CHANGELOG.md`](./CHANGELOG.md)。
+- 开源协议：[MIT](./LICENSE)。

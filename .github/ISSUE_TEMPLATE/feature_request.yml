@@ -1,0 +1,26 @@
+name: Feature Request
+description: Propose a new catalog component, validation rule, or SDK improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Motivation
+      description: What UI or developer workflow problem does this solve?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed Design
+      description: Describe the proposed API, catalog schema, or CLI flag.
+    validations:
+      required: true
+  - type: checkboxes
+    id: boundary
+    attributes:
+      label: Architecture Boundary Check
+      options:
+        - label: This feature stays within the MDX UI engine boundary and does not couple the SDK to a specific Agent protocol (thinking/tool/transport).
+          required: true

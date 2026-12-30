@@ -1,0 +1,40 @@
+name: Bug Report
+description: Report a compiler, runtime, renderer, or CLI bug
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: Concise description of the bug and expected behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Minimal MDX / DIL Reproduction
+      description: Paste the smallest MDX/DIL snippet or code that reproduces the issue.
+      render: mdx
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Compiler / Streaming Repair (src/compiler)
+        - Static Validator / CLI (src/sdk/validate, bin)
+        - Sandbox Runtime / Worker (src/runtime)
+        - DOM Renderer (src/renderer)
+        - Prompt / Catalog (src/sdk/prompt, catalog)
+        - Documentation / Examples
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "Node.js 24.x, macOS / Linux, Browser"
+    validations:
+      required: false
