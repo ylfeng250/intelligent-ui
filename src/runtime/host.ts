@@ -1,4 +1,12 @@
-import type { ActionEnvelope, ActionResultPayload, AppData, ComponentCatalog, UIOp } from "../shared/types.ts";
+import type {
+  ActionEnvelope,
+  ActionResultPayload,
+  AppData,
+  ComponentCatalog,
+  QueryRequestEnvelope,
+  QueryResultPayload,
+  UIOp,
+} from "../shared/types.ts";
 
 type HostPayload =
   | { mode: "js"; code: string; constants: Record<string, string>; appData: AppData }
@@ -7,6 +15,7 @@ type HostPayload =
 export type HostHandlers = {
   onOps: (ops: UIOp[], meta: { renderMs: number; opCount: number }) => void;
   onAction: (name: string, payload: unknown, envelope?: ActionEnvelope) => void;
+  onQuery?: (request: QueryRequestEnvelope) => void;
   onError: (message: string) => void;
   onRecover?: () => void;
   onState?: (state: Record<string, unknown>, dirtyState?: Record<string, unknown>) => void;
@@ -16,6 +25,10 @@ export type RuntimeHostOptions = {
   surfaceId?: string;
   /** Multiplex multiple surfaces onto one shared sandbox Worker (default: true). */
   shared?: boolean;
+  /** Optional custom Worker module URL override for custom bundlers or CDN hosting. */
+  workerUrl?: string | URL;
+  /** Optional custom Worker factory override (takes precedence over `workerUrl`). */
+  workerFactory?: () => Worker;
 };
 
 const timerHost = globalThis as unknown as {
@@ -34,6 +47,18 @@ class WorkerMultiplexer {
   private bootQueue: Array<Record<string, unknown>> = [];
   private bootTimer: ReturnType<typeof setTimeout> | null = null;
   private hosts = new Map<string, RuntimeHost>();
+  private createWorker: () => Worker;
+
+  constructor(options: { workerUrl?: string | URL; workerFactory?: () => Worker } = {}) {
+    if (options.workerFactory) {
+      this.createWorker = options.workerFactory;
+    } else if (options.workerUrl !== undefined) {
+      const customUrl = options.workerUrl;
+      this.createWorker = () => new Worker(customUrl, { type: "module" });
+    } else {
+      this.createWorker = () => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    }
+  }
 
   register(host: RuntimeHost) {
     this.hosts.set(host.surfaceId, host);
@@ -83,7 +108,7 @@ class WorkerMultiplexer {
   private ensureWorker() {
     if (this.worker || typeof Worker === "undefined") return;
     this.ready = false;
-    this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+    this.worker = this.createWorker();
     this.armBootTimer();
 
     this.worker.onmessage = (event) => {
@@ -145,7 +170,14 @@ class WorkerMultiplexer {
 }
 
 function isExecutionMessage(type: unknown): boolean {
-  return type === "load" || type === "loadMdx" || type === "data" || type === "dispatch" || type === "actionResult";
+  return (
+    type === "load" ||
+    type === "loadMdx" ||
+    type === "data" ||
+    type === "dispatch" ||
+    type === "actionResult" ||
+    type === "queryResult"
+  );
 }
 
 const sharedPool = new WorkerMultiplexer();
@@ -177,7 +209,11 @@ export class RuntimeHost {
     this.timeoutMs = timeoutMs;
     this.catalog = catalog;
     this.surfaceId = options.surfaceId ?? `s_${++hostCounter}_${Date.now().toString(36)}`;
-    this.pool = options.shared === false ? new WorkerMultiplexer() : sharedPool;
+    const hasCustomWorker = Boolean(options.workerFactory || options.workerUrl !== undefined);
+    this.pool =
+      options.shared === false || hasCustomWorker
+        ? new WorkerMultiplexer({ workerUrl: options.workerUrl, workerFactory: options.workerFactory })
+        : sharedPool;
     // Lazy worker startup: do NOT spawn a Worker until actual work is submitted.
   }
 
@@ -247,6 +283,11 @@ export class RuntimeHost {
     this.pool.send(this, { type: "actionResult", result, seq }, true);
   }
 
+  sendQueryResult(result: QueryResultPayload) {
+    const seq = ++this.seq;
+    this.pool.send(this, { type: "queryResult", result, seq }, true);
+  }
+
   restore(state: Record<string, unknown>) {
     this.lastState = { ...state };
     this.pool.send(this, { type: "restore", state }, false);
@@ -288,6 +329,8 @@ export class RuntimeHost {
         msg.payload,
         msg.envelope as ActionEnvelope | undefined,
       );
+    } else if (msg.type === "query" && msg.request) {
+      this.handlers.onQuery?.(msg.request as QueryRequestEnvelope);
     } else if (msg.type === "error") {
       this.handlers.onError(String(msg.message ?? "Runtime error"));
     } else if (msg.type === "state" && msg.state && typeof msg.state === "object") {

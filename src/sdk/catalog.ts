@@ -1,2 +1,41 @@
-export { CATALOG, DESIGN_TOKENS, KNOWN_COMPONENTS, defineCatalog, defineComponent, extendCatalog, headingSize } from "../shared/catalog.ts";
-export type { ComponentCatalog, ComponentCategory, ComponentSchema, PropKind, PropSchema } from "../shared/types.ts";
+export {
+  CATALOG,
+  DESIGN_TOKENS,
+  KNOWN_COMPONENTS,
+  defineCatalog,
+  defineComponent,
+  extendCatalog,
+  headingSize,
+} from "../shared/catalog.ts";
+export {
+  actionCatalogToDocs,
+  defineAction,
+  defineActionCatalog,
+  defineQuery,
+  defineQueryCatalog,
+  formatPropSchema,
+  fromStandardSchema,
+  isStandardSchema,
+  normalizeSchema,
+  queryCatalogToDocs,
+  validateActionPayload,
+  validateFormFields,
+  validatePropValue,
+  validateQueryParams,
+} from "../shared/schema.ts";
+export type {
+  ActionCatalog,
+  ActionSchema,
+  ComponentCatalog,
+  ComponentCategory,
+  ComponentSchema,
+  FormFieldRule,
+  FormRules,
+  FormValidationResult,
+  PropKind,
+  PropSchema,
+  QueryCatalog,
+  QuerySchema,
+  ResourceLimits,
+  StandardSchemaV1,
+} from "../shared/types.ts";

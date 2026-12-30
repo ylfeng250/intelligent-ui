@@ -6,8 +6,14 @@ import {
   type ActionStatus,
   type AppData,
   type ComponentCatalog,
+  type FormRules,
+  type FormValidationResult,
+  type QueryRequestEnvelope,
+  type QueryResultPayload,
+  type QueryStatus,
   type UIOp,
 } from "../shared/types.ts";
+import { validateFormFields } from "../shared/schema.ts";
 import { evaluateMdx } from "./mdx-eval.ts";
 import {
   createBaseSafeEnv,
@@ -36,6 +42,7 @@ export type RuntimeHooks = {
   surfaceId?: string;
   onOps: (ops: UIOp[], meta: { renderMs: number; opCount: number }) => void;
   onAction: (name: string, payload: unknown, envelope: ActionEnvelope) => void;
+  onQuery?: (request: QueryRequestEnvelope) => void;
   onError?: (message: string) => void;
 };
 
@@ -46,6 +53,16 @@ type ActionTrack = {
   result?: unknown;
   error?: string;
 };
+
+type QueryTrack = {
+  status: QueryStatus;
+  queryId?: string;
+  seq: number;
+  data?: unknown;
+  error?: string;
+};
+
+const MAX_QUERIES_PER_RENDER = 16;
 
 export function createRuntime(hooks: RuntimeHooks) {
   const surfaceId = hooks.surfaceId ?? "surface";
@@ -75,7 +92,71 @@ export function createRuntime(hooks: RuntimeHooks) {
   let pendingRerender = false;
   let inUserDispatch = false;
   let actionSeq = 0;
+  let querySeq = 0;
+  let queriesEmittedThisRender = 0;
   const actionStates = new Map<string, ActionTrack>();
+  const queryStates = new Map<string, QueryTrack>();
+
+  const registerUseQuery = (
+    rawName: unknown,
+    params?: unknown,
+    fallback?: unknown,
+  ): Readonly<{
+    data: unknown;
+    loading: boolean;
+    status: QueryStatus;
+    error: string | undefined;
+    refetch: () => void;
+  }> => {
+    const name = String(rawName ?? "").trim();
+    const key = stableQueryKey(name, params);
+    let entry = queryStates.get(key);
+    if (!entry && name) {
+      if (queriesEmittedThisRender >= MAX_QUERIES_PER_RENDER) {
+        return Object.freeze({
+          data: fallback,
+          loading: false,
+          status: "error" as const,
+          error: `Query limit exceeded (${MAX_QUERIES_PER_RENDER} per render)`,
+          refetch: markSafeCallable(() => undefined),
+        });
+      }
+      queriesEmittedThisRender += 1;
+      const seq = ++querySeq;
+      const queryId = `${surfaceId}_qry_${seq}`;
+      entry = {
+        status: hooks.onQuery ? "loading" : "idle",
+        queryId,
+        seq,
+        data: fallback,
+      };
+      queryStates.set(key, entry);
+      if (hooks.onQuery) {
+        hooks.onQuery({
+          queryId,
+          surfaceId,
+          name,
+          params: params ?? {},
+          key,
+          seq,
+          timestamp: Date.now(),
+        });
+      }
+    }
+    const current = entry ?? { status: "idle" as const, seq: 0, data: fallback };
+    const refetch = markSafeCallable(() => {
+      if (!inUserDispatch || !name) return;
+      queryStates.delete(key);
+      rerender();
+    }, `refetch:${name}`);
+    return Object.freeze({
+      data: current.status === "ok" ? current.data : fallback,
+      loading: current.status === "loading",
+      status: current.status,
+      error: current.error,
+      refetch,
+    });
+  };
 
   const registerUseState = (
     initial: unknown,
@@ -119,6 +200,10 @@ export function createRuntime(hooks: RuntimeHooks) {
       (initial: unknown, opts?: { key?: string; sensitive?: boolean }) =>
         registerUseState(initial, opts),
     ),
+    useQuery: markSafeCallable(
+      (name: unknown, params?: unknown, fallback?: unknown) =>
+        registerUseQuery(name, params, fallback),
+    ),
     useConstants: markSafeCallable(() => constants),
     useAppData: markSafeCallable((selector?: (data: AppData) => unknown) =>
       typeof selector === "function" ? selector(appData) : appData,
@@ -154,11 +239,19 @@ export function createRuntime(hooks: RuntimeHooks) {
   function invokeHostAction(
     name: string,
     rawPayload?: unknown,
-    opts?: { idempotencyKey?: string; confirm?: string },
+    opts?: { idempotencyKey?: string; confirm?: string; validate?: FormValidationResult },
   ): string | undefined {
     // Hard user-gesture enforcement: expressions evaluated during initial/streaming render
     // (`${GenUI.issueNewTurn("auto")}`) can NEVER trigger host actions!
     if (!inUserDispatch) {
+      return undefined;
+    }
+    if (opts?.validate && opts.validate.valid === false) {
+      actionStates.set(name, {
+        status: "error",
+        error: opts.validate.firstError ?? "Validation failed",
+      });
+      rerender();
       return undefined;
     }
     const existing = actionStates.get(name);
@@ -204,8 +297,16 @@ export function createRuntime(hooks: RuntimeHooks) {
       (
         name: unknown,
         payload?: unknown,
-        opts?: { idempotencyKey?: string; confirm?: string },
+        opts?: { idempotencyKey?: string; confirm?: string; validate?: FormValidationResult },
       ) => invokeHostAction(String(name ?? ""), payload, opts),
+    ),
+    validate: markSafeCallable(
+      (values: unknown, rules: unknown, locale?: unknown) =>
+        validateFormFields(
+          (values && typeof values === "object" ? values : {}) as Record<string, unknown>,
+          (rules && typeof rules === "object" ? rules : {}) as FormRules,
+          locale === "zh" ? "zh" : "en",
+        ),
     ),
     isPending: markSafeCallable(
       (name: unknown) => actionStates.get(String(name ?? ""))?.status === "pending",
@@ -240,8 +341,10 @@ export function createRuntime(hooks: RuntimeHooks) {
       let fn = actionFnCache.get(prop);
       if (!fn) {
         fn = markSafeCallable(
-          (payload?: unknown, opts?: { idempotencyKey?: string; confirm?: string }) =>
-            invokeHostAction(prop, payload, opts),
+          (
+            payload?: unknown,
+            opts?: { idempotencyKey?: string; confirm?: string; validate?: FormValidationResult },
+          ) => invokeHostAction(prop, payload, opts),
           `GenUI.${prop}`,
         );
         actionFnCache.set(prop, fn);
@@ -478,6 +581,7 @@ export function createRuntime(hooks: RuntimeHooks) {
 
   function execute(code: string): boolean {
     hookCursor = 0;
+    queriesEmittedThisRender = 0;
     pendingTree = null;
     try {
       const env = createBaseSafeEnv({
@@ -495,11 +599,15 @@ export function createRuntime(hooks: RuntimeHooks) {
 
   function executeMdx(source: string): boolean {
     hookCursor = 0;
+    queriesEmittedThisRender = 0;
     pendingTree = null;
     try {
       pendingTree = evaluateMdx(source, appData, {
         useState(initial, key, opts) {
           return registerUseState(initial, { key, ...opts });
+        },
+        useQuery(name, params, fallback) {
+          return registerUseQuery(name, params, fallback);
         },
         GenUI: GenUI as unknown as Record<string, unknown>,
         catalog: activeCatalog,
@@ -604,6 +712,22 @@ export function createRuntime(hooks: RuntimeHooks) {
       });
       rerender();
     },
+    resolveQueryResult(payload: QueryResultPayload) {
+      if (!payload || !payload.key) return;
+      const current = queryStates.get(payload.key);
+      // Race-condition protection: drop stale query responses if a newer queryId superseded this key
+      if (current && current.queryId && payload.queryId && current.queryId !== payload.queryId) {
+        return;
+      }
+      queryStates.set(payload.key, {
+        status: payload.status,
+        queryId: payload.queryId,
+        seq: current?.seq ?? ++querySeq,
+        data: payload.data,
+        error: payload.error,
+      });
+      rerender();
+    },
     reset() {
       state.clear();
       dirtyKeys.clear();
@@ -613,6 +737,7 @@ export function createRuntime(hooks: RuntimeHooks) {
       fns.clear();
       nodePropFn.clear();
       actionStates.clear();
+      queryStates.clear();
       prevTree = null;
       lastProgram = "";
       lastMdx = "";
@@ -663,4 +788,20 @@ function shallowEqual(a: Record<string, unknown>, b: Record<string, unknown>): b
 
 function now(): number {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+function stableQueryKey(name: string, params: unknown): string {
+  return `${name}:${canonicalJson(params ?? {})}`;
+}
+
+function canonicalJson(val: unknown, depth = 0): string {
+  if (depth > 8 || val === undefined) return "undefined";
+  if (val === null || typeof val !== "object") return JSON.stringify(val);
+  if (Array.isArray(val)) {
+    return `[${val.map((item) => canonicalJson(item, depth + 1)).join(",")}]`;
+  }
+  const keys = Object.keys(val as Record<string, unknown>).sort();
+  return `{${keys
+    .map((k) => `${JSON.stringify(k)}:${canonicalJson((val as Record<string, unknown>)[k], depth + 1)}`)
+    .join(",")}}`;
 }

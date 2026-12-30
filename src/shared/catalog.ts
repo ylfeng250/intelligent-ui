@@ -27,6 +27,33 @@ const any = (description?: string): PropSchema => ({
   optional: true,
   ...(description ? { description } : {}),
 });
+const arr = (items: PropSchema, description?: string): PropSchema => ({
+  kind: "array",
+  optional: true,
+  items,
+  ...(description ? { description } : {}),
+});
+const obj = (shape: Record<string, PropSchema>, description?: string): PropSchema => ({
+  kind: "object",
+  optional: true,
+  shape,
+  ...(description ? { description } : {}),
+});
+const union = (oneOf: readonly PropSchema[], description?: string): PropSchema => ({
+  kind: "union",
+  optional: true,
+  oneOf,
+  ...(description ? { description } : {}),
+});
+
+const OPTION_ITEM_SCHEMA = union([
+  str(),
+  obj({ label: str(), value: { kind: "string", required: true } }),
+]);
+const TAB_ITEM_SCHEMA = union([
+  str(),
+  obj({ id: { kind: "string", required: true }, label: str() }),
+]);
 
 export const DESIGN_TOKENS = {
   spacingUnitPx: 4,
@@ -98,7 +125,7 @@ export const CATALOG: ComponentCatalog = {
   },
   tabs: {
     props: {
-      items: any("标签项数组：{ id: string, label: string }[] 或 string[]"),
+      items: arr(TAB_ITEM_SCHEMA, "标签项数组：{ id: string, label: string }[] 或 string[]"),
       value: any("当前激活的 tab id"),
       onChange: fn("切换回调 (tabId: string) => void"),
       ariaLabel: str("选项卡无障碍名称"),
@@ -308,7 +335,7 @@ export const CATALOG: ComponentCatalog = {
   },
   choices: {
     props: {
-      options: any("选项数组：string[] 或 { label: string, value: string }[]"),
+      options: arr(OPTION_ITEM_SCHEMA, "选项数组：string[] 或 { label: string, value: string }[]"),
       value: any("单选传 string，多选传 string[]"),
       onChange: fn("变更回调（单选传 string，多选传更新后的 string[]）"),
       multiple: bool("是否支持多选（默认 false 单选）"),
@@ -327,7 +354,7 @@ export const CATALOG: ComponentCatalog = {
     props: {
       value: any("当前选中项的 value"),
       onChange: fn("选择变更回调 (val: string) => void"),
-      options: any("选项数组：string[] 或 { label, value }[]"),
+      options: arr(OPTION_ITEM_SCHEMA, "选项数组：string[] 或 { label, value }[]"),
       label: str("下拉框上方标签文案"),
       disabled: bool("禁用状态"),
       required: bool("是否必选"),
@@ -350,8 +377,8 @@ export const CATALOG: ComponentCatalog = {
   },
   table: {
     props: {
-      columns: any("表头字符串数组 string[]"),
-      rows: any("二维数据数组 (string | number)[][]"),
+      columns: arr(str(), "表头字符串数组 string[]"),
+      rows: arr(arr(union([str(), num()])), "二维数据数组 (string | number)[][]"),
     },
     allowChildren: true,
     category: "data",
@@ -361,8 +388,8 @@ export const CATALOG: ComponentCatalog = {
   chart: {
     props: {
       type: str("图表类型", ["bar"]),
-      labels: any("维度标签数组 string[]"),
-      values: any("数值数组 number[]"),
+      labels: arr(str(), "维度标签数组 string[]"),
+      values: arr(num(), "数值数组 number[]"),
       title: str("图表标题"),
     },
     void: true,

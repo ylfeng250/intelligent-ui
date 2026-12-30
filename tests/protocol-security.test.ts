@@ -6,7 +6,7 @@ import { lockdown } from "../src/runtime/lockdown.ts";
 import { createRuntime } from "../src/runtime/runtime.ts";
 import { CATALOG } from "../src/sdk/catalog.ts";
 import { buildModelMessages, buildSystemPrompt } from "../src/sdk/prompt.ts";
-import { createStreamCompiler } from "../src/sdk/server.ts";
+import { createStreamCompiler, PROTOCOL_VERSION } from "../src/sdk/server.ts";
 import { validateMdx } from "../src/sdk/validate.ts";
 import type { ActionEnvelope, UIOp } from "../src/shared/types.ts";
 
@@ -314,7 +314,7 @@ test("async resolver timeout, SSE replay getEventsSince, versioned archive, and 
   });
   const e1 = sc.push('<AsyncImage query="kyoto" id="img1"/>\n<text>正文</text>\n');
   assert.ok(e1?.seq && e1.seq >= 1);
-  assert.equal(e1?.protocolVersion, "1.0");
+  assert.equal(e1?.protocolVersion, PROTOCOL_VERSION);
 
   const tails = await sc.finish();
   assert.equal(tails.at(-1)?.o, "done");
@@ -323,7 +323,7 @@ test("async resolver timeout, SSE replay getEventsSince, versioned archive, and 
   const missed = sc.getEventsSince(1);
   assert.ok(missed.length >= 1);
   const archive = sc.toArchive({ nights: 3 });
-  assert.equal(archive.protocolVersion, "1.0");
+  assert.equal(archive.protocolVersion, PROTOCOL_VERSION);
   assert.equal(archive.surfaceId, "msg_timeout");
   assert.deepEqual(archive.viewState, { nights: 3 });
 

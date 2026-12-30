@@ -97,12 +97,45 @@ const SAFE_MATH_FNS = Object.getOwnPropertyNames(Math)
   .filter((v): v is Function => typeof v === "function");
 for (const fn of SAFE_MATH_FNS) markSafeCallable(fn);
 
+export const DEFAULT_SAFE_LIMITS = Object.freeze({
+  maxSteps: 25_000,
+  maxCallDepth: 64,
+  maxStringLength: 100_000,
+  maxArrayLength: 10_000,
+  maxRegexLength: 256,
+});
+
+function assertSafeRegex(pattern: string, maxLen = DEFAULT_SAFE_LIMITS.maxRegexLength) {
+  if (pattern.length > maxLen) {
+    throw new SafeSecurityError(
+      "resource_limit",
+      `RegExp pattern exceeds maximum safe length (${maxLen})`,
+    );
+  }
+  // Detect nested quantifiers that cause catastrophic backtracking (ReDoS),
+  // e.g. `(a+)+`, `(a*)*`, `([a-z]+){2,}`, `(a|aa)+`
+  if (/\((?:[^()\\]|\\.)*[+*](?:[^()\\]|\\.)*\)\s*(?:[+*]|\{\d+,\d*\})/.test(pattern)) {
+    throw new SafeSecurityError(
+      "resource_limit",
+      "RegExp contains nested quantifiers susceptible to catastrophic backtracking",
+    );
+  }
+}
+
 const SAFE_JSON = Object.freeze({
-  stringify: markSafeCallable((v: unknown, r?: unknown, s?: unknown) =>
-    JSON.stringify(v, r as never, s as never),
-  ),
+  stringify: markSafeCallable((v: unknown, r?: unknown, s?: unknown) => {
+    const out = JSON.stringify(v, r as never, s as never);
+    if (typeof out === "string" && out.length > DEFAULT_SAFE_LIMITS.maxStringLength) {
+      throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+    }
+    return out;
+  }),
   parse: markSafeCallable((s: string) => {
-    const parsed = JSON.parse(String(s));
+    const str = String(s);
+    if (str.length > DEFAULT_SAFE_LIMITS.maxStringLength) {
+      throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+    }
+    const parsed = JSON.parse(str);
     return sanitizeJsonParsed(parsed);
   }),
 });
@@ -150,7 +183,19 @@ const SAFE_ARRAY = Object.freeze({
     if (mapFn && typeof mapFn === "function" && !SAFE_CALLABLES.has(mapFn)) {
       throw new SafeSecurityError("untrusted_callable", "Untrusted mapper function");
     }
-    return mapFn ? Array.from(iter as ArrayLike<unknown>, mapFn) : Array.from(iter as ArrayLike<unknown>);
+    if (iter && typeof iter === "object" && "length" in (iter as { length?: unknown })) {
+      const len = Number((iter as { length?: unknown }).length);
+      if (Number.isFinite(len) && len > DEFAULT_SAFE_LIMITS.maxArrayLength) {
+        throw new WatchdogStepError("runtime watchdog: array allocation limit exceeded");
+      }
+    }
+    const out = mapFn
+      ? Array.from(iter as ArrayLike<unknown>, mapFn)
+      : Array.from(iter as ArrayLike<unknown>);
+    if (out.length > DEFAULT_SAFE_LIMITS.maxArrayLength) {
+      throw new WatchdogStepError("runtime watchdog: array allocation limit exceeded");
+    }
+    return out;
   }),
 });
 
@@ -1752,12 +1797,19 @@ export class SafeEnv {
 
 export type EvalOptions = {
   maxSteps?: number;
+  maxCallDepth?: number;
+  maxStringLength?: number;
+  maxArrayLength?: number;
   strictReferences?: boolean;
 };
 
 type EvalContext = {
   steps: number;
   maxSteps: number;
+  callDepth: number;
+  maxCallDepth: number;
+  maxStringLength: number;
+  maxArrayLength: number;
   strictReferences: boolean;
 };
 
@@ -1821,7 +1873,11 @@ export function evaluateSafeExpr(
   }
   const ctx: EvalContext = {
     steps: 0,
-    maxSteps: options.maxSteps ?? 25_000,
+    maxSteps: options.maxSteps ?? DEFAULT_SAFE_LIMITS.maxSteps,
+    callDepth: 0,
+    maxCallDepth: options.maxCallDepth ?? DEFAULT_SAFE_LIMITS.maxCallDepth,
+    maxStringLength: options.maxStringLength ?? DEFAULT_SAFE_LIMITS.maxStringLength,
+    maxArrayLength: options.maxArrayLength ?? DEFAULT_SAFE_LIMITS.maxArrayLength,
     strictReferences: options.strictReferences ?? true,
   };
   return evalExpr(ast, env, ctx);
@@ -1839,7 +1895,11 @@ export function executeSafeProgram(
   }
   const ctx: EvalContext = {
     steps: 0,
-    maxSteps: options.maxSteps ?? 25_000,
+    maxSteps: options.maxSteps ?? DEFAULT_SAFE_LIMITS.maxSteps,
+    callDepth: 0,
+    maxCallDepth: options.maxCallDepth ?? DEFAULT_SAFE_LIMITS.maxCallDepth,
+    maxStringLength: options.maxStringLength ?? DEFAULT_SAFE_LIMITS.maxStringLength,
+    maxArrayLength: options.maxArrayLength ?? DEFAULT_SAFE_LIMITS.maxArrayLength,
     strictReferences: options.strictReferences ?? true,
   };
   // Hoist top-level function declarations
@@ -1928,32 +1988,49 @@ function buildClosure(
     const activeCtx: EvalContext =
       parentCtx.steps > 0 && parentCtx.steps <= parentCtx.maxSteps
         ? parentCtx
-        : { steps: 0, maxSteps: parentCtx.maxSteps, strictReferences: parentCtx.strictReferences };
+        : {
+            steps: 0,
+            maxSteps: parentCtx.maxSteps,
+            callDepth: 0,
+            maxCallDepth: parentCtx.maxCallDepth,
+            maxStringLength: parentCtx.maxStringLength,
+            maxArrayLength: parentCtx.maxArrayLength,
+            strictReferences: parentCtx.strictReferences,
+          };
     tick(activeCtx);
-    const callEnv = new SafeEnv(parentEnv);
-    for (let i = 0; i < params.length; i += 1) {
-      bindPattern(params[i], args[i], callEnv, true, activeCtx);
+    activeCtx.callDepth += 1;
+    if (activeCtx.callDepth > activeCtx.maxCallDepth) {
+      activeCtx.callDepth -= 1;
+      throw new WatchdogStepError("runtime watchdog: call stack depth exceeded");
     }
-    if (restParam) {
-      callEnv.define(restParam, args.slice(params.length), true);
-    }
-    if (Array.isArray(body)) {
-      for (const stmt of body) {
-        if (stmt.type === "FnDecl") {
-          callEnv.define(stmt.name, buildClosure(stmt.params, stmt.restParam, stmt.body, stmt.src, callEnv, activeCtx), true);
-        }
+    try {
+      const callEnv = new SafeEnv(parentEnv);
+      for (let i = 0; i < params.length; i += 1) {
+        bindPattern(params[i], args[i], callEnv, true, activeCtx);
       }
-      for (const stmt of body) {
-        if (stmt.type === "FnDecl") continue;
-        const res = execStmt(stmt, callEnv, activeCtx);
-        if (isCtrl(res)) {
-          if (res.kind === CTRL_RETURN) return res.value;
-          break;
-        }
+      if (restParam) {
+        callEnv.define(restParam, args.slice(params.length), true);
       }
-      return undefined;
+      if (Array.isArray(body)) {
+        for (const stmt of body) {
+          if (stmt.type === "FnDecl") {
+            callEnv.define(stmt.name, buildClosure(stmt.params, stmt.restParam, stmt.body, stmt.src, callEnv, activeCtx), true);
+          }
+        }
+        for (const stmt of body) {
+          if (stmt.type === "FnDecl") continue;
+          const res = execStmt(stmt, callEnv, activeCtx);
+          if (isCtrl(res)) {
+            if (res.kind === CTRL_RETURN) return res.value;
+            break;
+          }
+        }
+        return undefined;
+      }
+      return evalExpr(body, callEnv, activeCtx);
+    } finally {
+      activeCtx.callDepth -= 1;
     }
-    return evalExpr(body, callEnv, activeCtx);
   };
   return markSafeCallable(fn, src);
 }
@@ -2058,7 +2135,7 @@ function execStmt(stmt: Stmt, env: SafeEnv, ctx: EvalContext): unknown {
         }
       } catch (err) {
         // Watchdog step errors & security errors must NEVER be swallowed by user try/catch!
-        if (err instanceof WatchdogStepError) throw err;
+        if (err instanceof WatchdogStepError || err instanceof SafeSecurityError) throw err;
         if (!stmt.handler) throw err;
         const catchEnv = new SafeEnv(env);
         if (stmt.param) catchEnv.define(stmt.param, err, true);
@@ -2085,6 +2162,7 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
     case "Literal":
       return expr.value;
     case "Regex":
+      assertSafeRegex(expr.pattern);
       return new RegExp(expr.pattern, expr.flags);
     case "Ident":
       if (FORBIDDEN_GLOBALS.has(expr.name)) {
@@ -2099,6 +2177,9 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
         const v = evalExpr(expr.exprs[i], env, ctx);
         out += String(v ?? (v === null ? "null" : "undefined"));
         out += expr.quasis[i + 1] ?? "";
+        if (out.length > ctx.maxStringLength) {
+          throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+        }
       }
       return out;
     }
@@ -2107,8 +2188,17 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
       for (const el of expr.elements) {
         const val = evalExpr(el.expr, env, ctx);
         if (el.spread) {
-          if (val != null) out.push(...Array.from(val as Iterable<unknown>));
+          if (val != null) {
+            const arr = Array.from(val as Iterable<unknown>);
+            if (out.length + arr.length > ctx.maxArrayLength) {
+              throw new WatchdogStepError("runtime watchdog: array allocation limit exceeded");
+            }
+            out.push(...arr);
+          }
         } else {
+          if (out.length + 1 > ctx.maxArrayLength) {
+            throw new WatchdogStepError("runtime watchdog: array allocation limit exceeded");
+          }
           out.push(val);
         }
       }
@@ -2154,7 +2244,11 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
         if (expr.callee.name === "Set") return new Set(args[0] as Iterable<unknown>);
         if (expr.callee.name === "Map") return new Map(args[0] as Iterable<[unknown, unknown]>);
         if (expr.callee.name === "Date") return new (Date as unknown as new (...a: unknown[]) => Date)(...args);
-        if (expr.callee.name === "RegExp") return new RegExp(String(args[0] ?? ""), args[1] != null ? String(args[1]) : undefined);
+        if (expr.callee.name === "RegExp") {
+          const pat = String(args[0] ?? "");
+          assertSafeRegex(pat);
+          return new RegExp(pat, args[1] != null ? String(args[1]) : undefined);
+        }
       }
       throw new SafeSecurityError("forbidden_syntax", "Arbitrary `new` constructors are forbidden");
     }
@@ -2192,7 +2286,7 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
         if (expr.op === "||=" && Boolean(prev)) return prev;
         if (expr.op === "&&=" && !prev) return prev;
         const rhs = evalExpr(expr.right, env, ctx);
-        const next = applyAssignOp(expr.op, prev, rhs);
+        const next = applyAssignOp(expr.op, prev, rhs, ctx);
         env.set(expr.left.name, next);
         return next;
       }
@@ -2208,7 +2302,7 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
         const rec = target as Record<string, unknown>;
         const prev = rec[key];
         const rhs = evalExpr(expr.right, env, ctx);
-        const next = applyAssignOp(expr.op, prev, rhs);
+        const next = applyAssignOp(expr.op, prev, rhs, ctx);
         rec[key] = next;
         return next;
       }
@@ -2218,8 +2312,13 @@ function evalExpr(expr: Expr, env: SafeEnv, ctx: EvalContext): unknown {
       const l = evalExpr(expr.left, env, ctx) as any;
       const r = evalExpr(expr.right, env, ctx) as any;
       switch (expr.op) {
-        case "+":
-          return l + r;
+        case "+": {
+          const res = l + r;
+          if (typeof res === "string" && res.length > ctx.maxStringLength) {
+            throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+          }
+          return res;
+        }
         case "-":
           return l - r;
         case "*":
@@ -2323,8 +2422,22 @@ function resolveMember(
           receiver: obj,
           value: markSafeCallable((count: number) => {
             const n = Math.max(0, Math.floor(Number(count) || 0));
-            if (obj.length * n > 50_000) throw new RangeError("String.repeat exceeds maximum safe length");
+            if (obj.length * n > ctx.maxStringLength) {
+              throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+            }
             return obj.repeat(n);
+          }),
+        };
+      }
+      if (prop === "padStart" || prop === "padEnd") {
+        return {
+          receiver: obj,
+          value: markSafeCallable((targetLen: number, padStr?: string) => {
+            const n = Math.floor(Number(targetLen) || 0);
+            if (n > ctx.maxStringLength) {
+              throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+            }
+            return prop === "padStart" ? obj.padStart(n, padStr) : obj.padEnd(n, padStr);
           }),
         };
       }
@@ -2346,6 +2459,30 @@ function resolveMember(
     if (prop === "length") return { receiver: obj, value: obj.length };
     if (/^\d+$/.test(prop)) return { receiver: obj, value: obj[Number(prop)] };
     if (ALLOWED_ARRAY_METHODS.has(prop)) {
+      if (prop === "join") {
+        return {
+          receiver: obj,
+          value: markSafeCallable((sep?: string) => {
+            const res = obj.join(sep);
+            if (res.length > ctx.maxStringLength) {
+              throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+            }
+            return res;
+          }),
+        };
+      }
+      if (prop === "concat") {
+        return {
+          receiver: obj,
+          value: markSafeCallable((...parts: unknown[]) => {
+            const res = obj.concat(...parts);
+            if (res.length > ctx.maxArrayLength) {
+              throw new WatchdogStepError("runtime watchdog: array allocation limit exceeded");
+            }
+            return res;
+          }),
+        };
+      }
       // Safe non-mutating fallback if `.sort()` or `.reverse()` is called on a frozen binding array
       if ((prop === "sort" || prop === "reverse") && Object.isFrozen(obj)) {
         const clone = [...obj];
@@ -2421,15 +2558,20 @@ function invokeCallable(fn: unknown, receiver: unknown, args: unknown[]): unknow
   return fn.apply(receiver, args);
 }
 
-function applyAssignOp(op: string, prev: unknown, rhs: unknown): unknown {
+function applyAssignOp(op: string, prev: unknown, rhs: unknown, ctx: EvalContext): unknown {
   switch (op) {
     case "=":
     case "??=":
     case "||=":
     case "&&=":
       return rhs;
-    case "+=":
-      return (prev as any) + (rhs as any);
+    case "+=": {
+      const res = (prev as any) + (rhs as any);
+      if (typeof res === "string" && res.length > ctx.maxStringLength) {
+        throw new WatchdogStepError("runtime watchdog: string allocation limit exceeded");
+      }
+      return res;
+    }
     case "-=":
       return Number(prev) - Number(rhs);
     case "*=":

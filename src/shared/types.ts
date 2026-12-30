@@ -1,5 +1,5 @@
-export const PROTOCOL_VERSION = "1.0" as const;
-export const CATALOG_VERSION = "1.0.0" as const;
+export const PROTOCOL_VERSION = "1.1" as const;
+export const CATALOG_VERSION = "1.1.0" as const;
 
 /**
  * Tracks which keys in a `runtime.getState()` snapshot were explicitly modified
@@ -13,14 +13,142 @@ export type Diagnostic = {
   message: string;
 };
 
-export type PropKind = "string" | "number" | "boolean" | "function" | "any";
+export type PropKind =
+  | "string"
+  | "number"
+  | "boolean"
+  | "function"
+  | "array"
+  | "object"
+  | "union"
+  | "any";
 
 export type PropSchema = {
   kind: PropKind;
   optional?: boolean;
+  /** When true, missing this prop on an element produces a `missing_required_prop` error */
+  required?: boolean;
   description?: string;
   values?: readonly string[];
   default?: unknown;
+  /** Element schema when `kind === "array"` */
+  items?: PropSchema;
+  /** Property schemas when `kind === "object"` */
+  shape?: Record<string, PropSchema>;
+  /** Allowed branch schemas when `kind === "union"` */
+  oneOf?: readonly PropSchema[];
+  /** Numeric lower bound (when `kind === "number"`) */
+  min?: number;
+  /** Numeric upper bound (when `kind === "number"`) */
+  max?: number;
+  /** String or array minimum length */
+  minLength?: number;
+  /** String or array maximum length */
+  maxLength?: number;
+  /** Regex pattern for strings */
+  pattern?: string;
+  /** Optional custom runtime validator returning an error message or `null` */
+  validate?: (value: unknown) => string | null;
+};
+
+/**
+ * Standard Schema v1 minimal structural interface (compatible with Zod v3.24+/v4,
+ * Valibot, ArkType, etc.) with ZERO runtime dependencies.
+ */
+export type StandardSchemaV1<TOutput = unknown> = {
+  readonly "~standard": {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (
+      value: unknown,
+    ) =>
+      | { readonly value: TOutput; readonly issues?: undefined }
+      | { readonly issues: ReadonlyArray<{ readonly message: string; readonly path?: ReadonlyArray<unknown> }> };
+  };
+};
+
+export type ActionSchema = {
+  description: string;
+  /** Optional human-readable signature shown in prompts (auto-derived if omitted) */
+  signature?: string;
+  /** Payload schema (native `PropSchema` or Standard Schema v1 such as Zod) */
+  payload?: PropSchema | StandardSchemaV1;
+  /** Optional default confirmation message shown before executing */
+  confirm?: string;
+  /** Whether repeated calls with same idempotencyKey are safe */
+  idempotent?: boolean;
+};
+
+export type ActionCatalog = Record<string, ActionSchema>;
+
+export type QuerySchema = {
+  description: string;
+  /** Allowed query params schema (native `PropSchema` or Standard Schema v1 such as Zod) */
+  params?: PropSchema | StandardSchemaV1;
+  /** Example fallback shape shown to the LLM in System Prompt */
+  fallbackExample?: unknown;
+};
+
+export type QueryCatalog = Record<string, QuerySchema>;
+
+export type QueryStatus = "idle" | "loading" | "ok" | "error";
+
+export type QueryRequestEnvelope = {
+  queryId: string;
+  surfaceId: string;
+  name: string;
+  params: unknown;
+  key: string;
+  seq: number;
+  timestamp: number;
+};
+
+export type QueryResultPayload = {
+  queryId: string;
+  key: string;
+  name: string;
+  status: "ok" | "error";
+  data?: unknown;
+  error?: string;
+};
+
+export type FormFieldRule = {
+  required?: boolean;
+  email?: boolean;
+  url?: boolean;
+  numeric?: boolean;
+  min?: number;
+  max?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  oneOf?: readonly unknown[];
+  message?: string;
+};
+
+export type FormRules = Record<string, FormFieldRule>;
+
+export type FormValidationResult = {
+  valid: boolean;
+  errors: Record<string, string | undefined>;
+  firstError: string | undefined;
+};
+
+export type ResourceLimits = {
+  /** Maximum MDX/DIL source length accepted by compiler/validator (default 262,144 chars) */
+  maxSourceLength?: number;
+  /** Maximum AST element/block nesting depth (default 48) */
+  maxAstDepth?: number;
+  /** Maximum total AST nodes per document (default 4,000) */
+  maxNodes?: number;
+  /** Maximum synchronous evaluator steps (default 25,000) */
+  maxSteps?: number;
+  /** Maximum JS function call recursion depth (default 64) */
+  maxCallDepth?: number;
+  /** Maximum string allocation length in sandbox expressions (default 100,000) */
+  maxStringLength?: number;
+  /** Maximum array allocation length in sandbox expressions (default 10,000) */
+  maxArrayLength?: number;
 };
 
 export type ComponentCategory = "layout" | "typography" | "input" | "data" | "media" | "escape";

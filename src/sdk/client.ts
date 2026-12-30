@@ -8,10 +8,12 @@ import {
 } from "../renderer/renderer.ts";
 import { RuntimeHost } from "../runtime/host.ts";
 import { CATALOG } from "../shared/catalog.ts";
+import { validateActionPayload, validateQueryParams } from "../shared/schema.ts";
 import {
   CATALOG_VERSION,
   emptyAppData,
   PROTOCOL_VERSION,
+  type ActionCatalog,
   type ActionEnvelope,
   type ActionResultPayload,
   type AppData,
@@ -19,6 +21,9 @@ import {
   type CompiledProgram,
   type ComponentCatalog,
   type IntelligentUIArchive,
+  type QueryCatalog,
+  type QueryRequestEnvelope,
+  type QueryResultPayload,
   type StreamEvent,
   type UIOp,
   type UrlPolicy,
@@ -61,6 +66,10 @@ export type SurfaceOptions = {
   messageId: string;
   /** Optional extended catalog (required when using custom components with `wireMode: "mdx"`) */
   catalog?: ComponentCatalog;
+  /** Optional strict action allowlist & payload schema catalog enforced before `onAction` runs */
+  actions?: ActionCatalog;
+  /** Optional strict read-only query allowlist & param schema catalog enforced before `onQuery` runs */
+  queries?: QueryCatalog;
   /** Optional custom or overridden component renderers */
   components?: Record<string, CustomComponentRenderer>;
   /** Optional state persistence adapter (localStorage, HTTP /api/view-state, or custom DB) */
@@ -69,6 +78,10 @@ export type SurfaceOptions = {
   urlPolicy?: UrlPolicy;
   /** Optional isolated HTTP sandbox page URL for `<AppBlock>` (e.g. `"/iui-sandbox.html"`) */
   appBlockSandboxUrl?: string;
+  /** Optional custom Worker module URL override for custom bundlers or CDN hosting */
+  workerUrl?: string | URL;
+  /** Optional custom Worker factory override (takes precedence over `workerUrl`) */
+  workerFactory?: () => Worker;
   /** Custom synchronous confirmation hook for actions/buttons with `confirm` */
   onConfirm?: (message: string) => boolean;
   /** Watchdog timeout in ms before isolating runaway code (default 800ms) */
@@ -78,6 +91,11 @@ export type SurfaceOptions = {
    * May return a value or Promise — completion/errors automatically feed back into `GenUI.status(name)`!
    */
   onAction?: (action: IntelligentUIAction) => unknown | Promise<unknown>;
+  /**
+   * Read-only reactive query resolver invoked by `useQuery(name, params, fallback)` inside MDX.
+   * Return data directly or a Promise — results automatically flow back into the surface with 0 LLM calls.
+   */
+  onQuery?: (request: QueryRequestEnvelope) => unknown | Promise<unknown>;
   /** Called whenever user interactions update dirty non-sensitive local state */
   onStateChange?: (messageId: string, state: Record<string, unknown>) => void;
   /** Optional raw UIOp observer (useful for React/Vue/Native custom bridges or telemetry) */
@@ -161,13 +179,33 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
         }
       },
       onAction(name, payload, envelope) {
-        // 1. Optional action-level confirmation gate
-        if (envelope?.confirm && !confirmPrompt(envelope.confirm)) {
-          host.sendActionResult({
-            actionId: envelope.actionId,
-            name,
-            status: "cancelled",
-          });
+        // 1. Optional ActionCatalog allowlist + payload schema validation gate
+        if (options.actions) {
+          const check = validateActionPayload(options.actions, name, payload);
+          if (!check.ok) {
+            options.onError?.(check.error);
+            if (envelope) {
+              host.sendActionResult({
+                actionId: envelope.actionId,
+                name,
+                status: "error",
+                error: check.error,
+              });
+            }
+            return;
+          }
+        }
+
+        // 2. Optional action-level confirmation gate (envelope.confirm or ActionSchema.confirm)
+        const confirmMsg = envelope?.confirm ?? options.actions?.[name]?.confirm;
+        if (confirmMsg && !confirmPrompt(confirmMsg)) {
+          if (envelope) {
+            host.sendActionResult({
+              actionId: envelope.actionId,
+              name,
+              status: "cancelled",
+            });
+          }
           return;
         }
 
@@ -252,6 +290,73 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
           }
         }
       },
+      onQuery(request) {
+        if (options.queries) {
+          const check = validateQueryParams(options.queries, request.name, request.params);
+          if (!check.ok) {
+            options.onError?.(check.error);
+            host.sendQueryResult({
+              queryId: request.queryId,
+              key: request.key,
+              name: request.name,
+              status: "error",
+              error: check.error,
+            });
+            return;
+          }
+        }
+        if (!options.onQuery) {
+          host.sendQueryResult({
+            queryId: request.queryId,
+            key: request.key,
+            name: request.name,
+            status: "error",
+            error: `No onQuery handler configured for "${request.name}"`,
+          });
+          return;
+        }
+        try {
+          const ret = options.onQuery(request);
+          if (ret && typeof (ret as Promise<unknown>).then === "function") {
+            (ret as Promise<unknown>).then(
+              (data) => {
+                host.sendQueryResult({
+                  queryId: request.queryId,
+                  key: request.key,
+                  name: request.name,
+                  status: "ok",
+                  data,
+                });
+              },
+              (err) => {
+                host.sendQueryResult({
+                  queryId: request.queryId,
+                  key: request.key,
+                  name: request.name,
+                  status: "error",
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              },
+            );
+          } else {
+            host.sendQueryResult({
+              queryId: request.queryId,
+              key: request.key,
+              name: request.name,
+              status: "ok",
+              data: ret,
+            });
+          }
+        } catch (err) {
+          host.sendQueryResult({
+            queryId: request.queryId,
+            key: request.key,
+            name: request.name,
+            status: "error",
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      },
       onError(message) {
         options.onError?.(message);
         if (latestFallback && (!hasRenderedContent || !options.container.childElementCount)) {
@@ -265,7 +370,12 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
     },
     options.timeoutMs ?? 800,
     options.catalog,
-    { surfaceId: options.messageId, shared: true },
+    {
+      surfaceId: options.messageId,
+      shared: true,
+      workerUrl: options.workerUrl,
+      workerFactory: options.workerFactory,
+    },
   );
 
   const pushEvent = (event: IncomingStreamEvent) => {
@@ -551,10 +661,14 @@ export function createHttpStateAdapter(
 export {
   CATALOG_VERSION,
   PROTOCOL_VERSION,
+  type ActionCatalog,
   type ActionEnvelope,
   type ActionResultPayload,
   type ClientCapabilities,
   type IntelligentUIArchive,
+  type QueryCatalog,
+  type QueryRequestEnvelope,
+  type QueryResultPayload,
   type UrlPolicy,
 } from "../shared/types.ts";
 export {

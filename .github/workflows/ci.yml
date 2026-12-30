@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ["22", "24"]
+        node-version: ["20", "22", "24"]
 
     steps:
       - name: Checkout
@@ -37,8 +37,14 @@ jobs:
       - name: Typecheck (strict TypeScript)
         run: npm run typecheck
 
+      - name: Build SDK (ESM + .d.ts)
+        run: npm run build:sdk
+
       - name: Run unit tests
         run: npm test
+
+      - name: Run compiled JS unit tests (Node 20 LTS codepath)
+        run: npm run test:compiled
 
       - name: Run boundary suite
         run: npm run boundary
@@ -46,10 +52,18 @@ jobs:
       - name: Run edge case suite
         run: npm run edge
 
-      - name: CLI smoke check
+      - name: CLI & ESM export smoke check
         run: |
           node bin/intelligent-ui.mjs --version
           printf 'const [n, setN] = useState(1)\n<button onClick={() => setN(n + 1)}>Add</button>\n' | node bin/intelligent-ui.mjs validate --stdin
+          node --input-type=module -e '
+            import * as root from "./dist-sdk/sdk/index.js";
+            import * as srv from "./dist-sdk/sdk/server.js";
+            import * as cli from "./dist-sdk/sdk/client.js";
+            if (!root.CATALOG || !srv.createStreamCompiler || !cli.createIntelligentUISurface) {
+              throw new Error("Missing compiled SDK exports");
+            }
+          '
 
       - name: Build production bundle
         run: npm run build

@@ -1,6 +1,6 @@
 import { createRuntime } from "./runtime.ts";
 import { lockdown } from "./lockdown.ts";
-import type { ActionResultPayload, ComponentCatalog } from "../shared/types.ts";
+import type { ActionResultPayload, ComponentCatalog, QueryResultPayload } from "../shared/types.ts";
 
 // Capture the genuine host channel in a module-private closure BEFORE locking down `self.postMessage`
 // so untrusted expressions (even if a second layer failed) can never forge `{ type: "action" }` messages.
@@ -29,6 +29,9 @@ function getSurface(surfaceId: string): SurfaceEntry {
       },
       onAction(name, payload, envelope) {
         postToHost({ type: "action", surfaceId, name, payload, envelope, seq: newEntry.currentSeq });
+      },
+      onQuery(request) {
+        postToHost({ type: "query", surfaceId, request, seq: newEntry.currentSeq });
       },
       onError(message) {
         postToHost({ type: "error", surfaceId, message, seq: newEntry.currentSeq });
@@ -93,6 +96,11 @@ self.onmessage = (event: MessageEvent) => {
   } else if (msg.type === "actionResult") {
     entry.currentSeq = msg.seq ?? entry.currentSeq;
     runtime.resolveActionResult(msg.result as ActionResultPayload);
+    postToHost({ type: "loaded", surfaceId, ok: true, seq: msg.seq });
+    emitState(surfaceId, entry, msg.seq);
+  } else if (msg.type === "queryResult") {
+    entry.currentSeq = msg.seq ?? entry.currentSeq;
+    runtime.resolveQueryResult(msg.result as QueryResultPayload);
     postToHost({ type: "loaded", surfaceId, ok: true, seq: msg.seq });
     emitState(surfaceId, entry, msg.seq);
   } else if (msg.type === "restore") {

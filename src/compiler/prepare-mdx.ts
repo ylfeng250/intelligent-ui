@@ -1,9 +1,23 @@
 import { CATALOG } from "../shared/catalog.ts";
-import type { AppData, AsyncRequest, ComponentCatalog, Diagnostic } from "../shared/types.ts";
+import { validatePropValue } from "../shared/schema.ts";
+import type {
+  AppData,
+  AsyncRequest,
+  ComponentCatalog,
+  Diagnostic,
+  ResourceLimits,
+} from "../shared/types.ts";
 import { emptyAppData } from "../shared/types.ts";
 import { parseSafeExpr, parseSafeProgram, scanAstSecurity } from "../runtime/safe-expr.ts";
 import type { Node } from "./ast.ts";
-import { literalMatches, renderHighFidelityFallbackMarkdown, scanAppBlockSecurity } from "./compile.ts";
+import {
+  checkAstBudget,
+  DEFAULT_COMPILER_LIMITS,
+  literalMatches,
+  renderHighFidelityFallbackMarkdown,
+  scanAppBlockSecurity,
+  tryEvalStaticLiteral,
+} from "./compile.ts";
 import { parseDil } from "./parse.ts";
 import { repairPartial } from "./repair.ts";
 
@@ -22,12 +36,40 @@ export function prepareMdx(
     bindings?: Record<string, unknown>;
     componentResults?: Record<string, unknown>;
     catalog?: ComponentCatalog;
+    limits?: ResourceLimits;
   } = {},
 ): PreparedMdx {
   const catalog = options.catalog ?? CATALOG;
-  const repaired = repairPartial(source, { implicitClose: true, catalog });
+  const maxSourceLength = options.limits?.maxSourceLength ?? DEFAULT_COMPILER_LIMITS.maxSourceLength;
+  const maxAstDepth = options.limits?.maxAstDepth ?? DEFAULT_COMPILER_LIMITS.maxAstDepth;
+  const maxNodes = options.limits?.maxNodes ?? DEFAULT_COMPILER_LIMITS.maxNodes;
+
+  const diagnostics: Diagnostic[] = [];
+  let effectiveSource = source;
+  if (effectiveSource.length > maxSourceLength) {
+    diagnostics.push({
+      code: "resource_limit",
+      message: `source length (${effectiveSource.length}) exceeds maxSourceLength (${maxSourceLength})`,
+    });
+    effectiveSource = effectiveSource.slice(0, maxSourceLength);
+  }
+
+  const repaired = repairPartial(effectiveSource, { implicitClose: true, catalog });
   const parsed = parseDil(repaired.source, catalog);
-  const diagnostics: Diagnostic[] = [...parsed.diagnostics];
+  diagnostics.push(...parsed.diagnostics);
+  const budget = checkAstBudget(parsed.nodes, maxAstDepth, maxNodes);
+  if (budget.exceededDepth) {
+    diagnostics.push({
+      code: "resource_limit",
+      message: `AST nesting depth (${budget.maxDepth}) exceeds maxAstDepth (${maxAstDepth})`,
+    });
+  }
+  if (budget.exceededNodes) {
+    diagnostics.push({
+      code: "resource_limit",
+      message: `AST node count (${budget.nodeCount}) exceeds maxNodes (${maxNodes})`,
+    });
+  }
   const asyncRequests: AsyncRequest[] = [];
 
   const checkExprSecurity = (expr: string, context: string) => {
@@ -72,6 +114,14 @@ export function prepareMdx(
           if (node.keyProp?.kind === "expr") {
             checkExprSecurity(node.keyProp.code, `${node.tag}.key`);
           }
+          for (const [reqName, reqSpec] of Object.entries(schema.props)) {
+            if (reqSpec.required && !(reqName in node.props)) {
+              diagnostics.push({
+                code: "missing_required_prop",
+                message: `missing required prop ${node.tag}.${reqName}`,
+              });
+            }
+          }
           for (const [name, value] of Object.entries(node.props)) {
             const spec = schema.props[name];
             if (!spec) {
@@ -87,9 +137,17 @@ export function prepareMdx(
                 !spec.values.includes(value.value)
               ) {
                 diagnostics.push({ code: "invalid_enum", message: `${node.tag}.${name}=${value.value}` });
+              } else {
+                const errs = validatePropValue(value.value, spec, `${node.tag}.${name}`);
+                if (errs.length > 0) diagnostics.push({ code: "invalid_literal", message: errs[0] });
               }
             } else {
               checkExprSecurity(value.code, `${node.tag}.${name}`);
+              const staticVal = tryEvalStaticLiteral(value.code);
+              if (staticVal.ok) {
+                const errs = validatePropValue(staticVal.value, spec, `${node.tag}.${name}`);
+                if (errs.length > 0) diagnostics.push({ code: "invalid_literal", message: errs[0] });
+              }
             }
           }
           if (node.tag === "AsyncImage") {

@@ -1,10 +1,18 @@
-import { compileDil, literalMatches, scanAppBlockSecurity } from "../compiler/compile.ts";
+import {
+  checkAstBudget,
+  compileDil,
+  DEFAULT_COMPILER_LIMITS,
+  literalMatches,
+  scanAppBlockSecurity,
+  tryEvalStaticLiteral,
+} from "../compiler/compile.ts";
 import type { Node } from "../compiler/ast.ts";
 import { parseDil } from "../compiler/parse.ts";
 import { repairPartial } from "../compiler/repair.ts";
 import { parseSafeExpr, parseSafeProgram, scanAstSecurity } from "../runtime/safe-expr.ts";
 import { CATALOG } from "../shared/catalog.ts";
-import type { ComponentCatalog, SourceFormat } from "../shared/types.ts";
+import { validatePropValue } from "../shared/schema.ts";
+import type { ComponentCatalog, ResourceLimits, SourceFormat } from "../shared/types.ts";
 
 export type ValidationSeverity = "error" | "warning";
 
@@ -16,13 +24,15 @@ export type ValidationIssue = {
     | "unterminated_braced_value"
     | "unknown_component"
     | "unknown_prop"
+    | "missing_required_prop"
     | "invalid_literal"
     | "invalid_enum"
     | "js_syntax_error"
     | "forbidden_identifier"
     | "forbidden_syntax"
     | "duplicate_state_key"
-    | "conditional_hook";
+    | "conditional_hook"
+    | "resource_limit";
   severity: ValidationSeverity;
   message: string;
 };
@@ -34,6 +44,8 @@ export type ValidateOptions = {
   bindings?: string[] | Record<string, unknown>;
   /** Treat warnings as failure when computing `ok` (default false) */
   strict?: boolean;
+  /** Optional resource quotas (`maxSourceLength`, `maxAstDepth`, `maxNodes`) */
+  limits?: ResourceLimits;
 };
 
 export type ValidationResult = {
@@ -91,9 +103,20 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
     });
   }
   const cleanSource = fence.text;
+  const maxSourceLength = options.limits?.maxSourceLength ?? DEFAULT_COMPILER_LIMITS.maxSourceLength;
+  const maxAstDepth = options.limits?.maxAstDepth ?? DEFAULT_COMPILER_LIMITS.maxAstDepth;
+  const maxNodes = options.limits?.maxNodes ?? DEFAULT_COMPILER_LIMITS.maxNodes;
+
+  if (cleanSource.length > maxSourceLength) {
+    issues.push({
+      code: "resource_limit",
+      severity: "error",
+      message: `source length (${cleanSource.length}) exceeds maxSourceLength (${maxSourceLength})`,
+    });
+  }
 
   // 1. Structural / streaming-balance diagnostics
-  const repaired = repairPartial(cleanSource, {
+  const repaired = repairPartial(cleanSource.slice(0, maxSourceLength), {
     implicitClose: format === "mdx",
     streaming: false,
     catalog,
@@ -107,10 +130,25 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
         : "unterminated_tag";
     issues.push({ code, severity: "error", message: diag.message });
   }
-  checkBlockBalance(cleanSource, issues);
+  checkBlockBalance(cleanSource.slice(0, maxSourceLength), issues);
 
   // 2. AST walk: catalog schema, enum values, safe-expr AST syntax & security scan, hooks
   const parsed = parseDil(repaired.source, catalog);
+  const budget = checkAstBudget(parsed.nodes, maxAstDepth, maxNodes);
+  if (budget.exceededDepth) {
+    issues.push({
+      code: "resource_limit",
+      severity: "error",
+      message: `AST nesting depth (${budget.maxDepth}) exceeds maxAstDepth (${maxAstDepth})`,
+    });
+  }
+  if (budget.exceededNodes) {
+    issues.push({
+      code: "resource_limit",
+      severity: "error",
+      message: `AST node count (${budget.nodeCount}) exceeds maxNodes (${maxNodes})`,
+    });
+  }
   const components = new Set<string>();
   const stateKeys = new Set<string>();
   let hasAppBlock = false;
@@ -240,6 +278,16 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
           checkExpr(node.keyProp.code, `prop ${node.tag}.key`);
         }
 
+        for (const [reqName, reqSpec] of Object.entries(schema.props)) {
+          if (reqSpec.required && !(reqName in node.props)) {
+            issues.push({
+              code: "missing_required_prop",
+              severity: "error",
+              message: `missing required prop ${node.tag}.${reqName}`,
+            });
+          }
+        }
+
         for (const [propName, val] of Object.entries(node.props)) {
           const propSpec = schema.props[propName];
           if (!propSpec) {
@@ -267,9 +315,29 @@ export function validateMdx(source: string, options: ValidateOptions = {}): Vali
                 severity: "warning",
                 message: `unexpected value "${val.value}" for ${node.tag}.${propName} (allowed: ${propSpec.values.join(", ")})`,
               });
+            } else {
+              const deepErrs = validatePropValue(val.value, propSpec, `${node.tag}.${propName}`);
+              for (const err of deepErrs) {
+                issues.push({
+                  code: "invalid_literal",
+                  severity: "error",
+                  message: err,
+                });
+              }
             }
           } else {
             checkExpr(val.code, `prop ${node.tag}.${propName}`);
+            const staticVal = tryEvalStaticLiteral(val.code);
+            if (staticVal.ok) {
+              const deepErrs = validatePropValue(staticVal.value, propSpec, `${node.tag}.${propName}`);
+              for (const err of deepErrs) {
+                issues.push({
+                  code: "invalid_literal",
+                  severity: "error",
+                  message: err,
+                });
+              }
+            }
           }
         }
         walk(node.children, inConditional);
@@ -333,9 +401,15 @@ export function autoFixMdx(
   return { source: text, changed: text !== source, fixes };
 }
 
-export function formatValidationFeedback(result: ValidationResult): string {
+export function formatValidationFeedback(
+  result: ValidationResult,
+  options: { locale?: "zh" | "en" } = {},
+): string {
   if (result.ok) return "";
   const lines = result.issues.map((i) => `- [${i.severity}/${i.code}] ${i.message}`);
+  if (options.locale === "en") {
+    return `The generated MDX failed validation with the following issues. Fix them and return only the corrected complete output:\n${lines.join("\n")}`;
+  }
   return `上次生成的 MDX 存在以下校验问题，请修复并只输出修正后的完整内容：\n${lines.join("\n")}`;
 }
 

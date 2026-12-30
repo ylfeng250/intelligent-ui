@@ -7,15 +7,29 @@
  *   intelligent-ui prompt [--format mdx|dil] [--no-appblock] [--no-examples]
  *   intelligent-ui --version | --help
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { autoFixMdx, validateMdx } from "../src/sdk/validate.ts";
-import { buildSystemPrompt } from "../src/sdk/prompt.ts";
-import { CATALOG } from "../src/sdk/catalog.ts";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(readFileSync(resolve(__dirname, "../package.json"), "utf8"));
+
+async function loadSdk() {
+  const compiledEntry = resolve(__dirname, "../dist-sdk/sdk/index.js");
+  if (existsSync(compiledEntry)) {
+    return import(pathToFileURL(compiledEntry).href);
+  }
+  const [major, minor] = process.versions.node.split(".").map((n) => Number.parseInt(n, 10) || 0);
+  if (major > 22 || (major === 22 && minor >= 18)) {
+    return import(pathToFileURL(resolve(__dirname, "../src/sdk/index.ts")).href);
+  }
+  console.error(
+    `intelligent-ui CLI requires compiled SDK artifacts on Node ${process.versions.node}. Run 'npm run build:sdk' first.`,
+  );
+  process.exit(1);
+}
+
+const { autoFixMdx, validateMdx, buildSystemPrompt, CATALOG } = await loadSdk();
 
 const args = process.argv.slice(2);
 const cmd = args[0];

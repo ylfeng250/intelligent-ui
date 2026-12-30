@@ -1,5 +1,12 @@
 import { CATALOG, headingSize } from "../shared/catalog.ts";
-import type { AsyncRequest, CompiledProgram, ComponentCatalog, Diagnostic } from "../shared/types.ts";
+import { validatePropValue } from "../shared/schema.ts";
+import type {
+  AsyncRequest,
+  CompiledProgram,
+  ComponentCatalog,
+  Diagnostic,
+  ResourceLimits,
+} from "../shared/types.ts";
 import { emptyAppData } from "../shared/types.ts";
 import {
   createBaseSafeEnv,
@@ -14,23 +21,58 @@ import type { ExprValue, Node } from "./ast.ts";
 import { parseDil } from "./parse.ts";
 import { repairPartial } from "./repair.ts";
 
+export const DEFAULT_COMPILER_LIMITS = Object.freeze({
+  maxSourceLength: 256 * 1024,
+  maxAstDepth: 48,
+  maxNodes: 4_000,
+});
+
 export type CompileOptions = {
   bindings?: Record<string, unknown>;
   componentResults?: Record<string, unknown>;
   format?: "dil" | "mdx";
   catalog?: ComponentCatalog;
+  limits?: ResourceLimits;
 };
 
-export function compileDil(source: string, options: CompileOptions = {}): CompiledProgram {
-  const format = options.format ?? "dil";
-  const catalog = options.catalog ?? CATALOG;
-  const repaired = repairPartial(source, { implicitClose: format === "mdx", catalog });
-  const parsed = parseDil(repaired.source, catalog);
-  const diagnostics: Diagnostic[] = [...parsed.diagnostics];
+export type AstFragmentOptions = {
+  catalog: ComponentCatalog;
+  slotOffset?: number;
+  constOffset?: number;
+  stateSeqOffset?: number;
+  asyncOffset?: number;
+};
+
+export type CompiledAstFragment = {
+  bodyLines: string[];
+  nodeExprs: string[];
+  constants: Record<string, string>;
+  diagnostics: Diagnostic[];
+  asyncRequests: AsyncRequest[];
+  nextSlotOffset: number;
+  nextConstOffset: number;
+  nextStateSeqOffset: number;
+  nextAsyncOffset: number;
+};
+
+/**
+ * Compile a top-level slice of parsed AST nodes using explicit starting offsets for
+ * slot keys (`r.<slotOffset>`), constants (`<constOffset>`), anonymous state keys,
+ * and `AsyncImage` auto-IDs. Shared by both one-shot `compileDil` and the incremental
+ * prefix-committed stream compiler for guaranteed structural equivalence.
+ */
+export function compileAstFragment(
+  nodes: Node[],
+  options: AstFragmentOptions,
+): CompiledAstFragment {
+  const catalog = options.catalog;
+  const diagnostics: Diagnostic[] = [];
   const constants: Record<string, string> = {};
   const asyncRequests: AsyncRequest[] = [];
-  let constId = 0;
-  let stateSeq = 0;
+  let constId = options.constOffset ?? 0;
+  let stateSeq = options.stateSeqOffset ?? 0;
+  let asyncSeq = options.asyncOffset ?? 0;
+  const slotOffset = options.slotOffset ?? 0;
 
   const addConst = (value: string): string => {
     const key = String(constId);
@@ -39,12 +81,6 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
     return `__dilConstants[${JSON.stringify(key)}]`;
   };
 
-  /**
-   * Static security gate integrated directly into compilation (including stream compilation!):
-   * Any expression referencing forbidden capabilities (`import()`, `.constructor`, `fetch`, `postMessage`, `self`)
-   * records a `forbidden_identifier` diagnostic and is neutralized to `undefined` before emission.
-   * Pure `typeof <ident>` probes (e.g. `typeof fetch` in sandbox test cards) safely return `"undefined"`.
-   */
   const sanitizeExpr = (rawExpr: string, context: string): string => {
     const rewritten = rewriteExpr(rawExpr);
     if (/^\s*typeof\s+[A-Za-z_$][\w$]*\s*$/.test(rewritten)) {
@@ -88,10 +124,10 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
     }
   };
 
-  const emitScopedSequence = (nodes: Node[], slotPrefix: string, isTopLevel: boolean): string => {
-    const hasLocalBody = !isTopLevel && nodes.some((n) => n.type === "body");
+  const emitScopedSequence = (seq: Node[], slotPrefix: string, isTopLevel: boolean): string => {
+    const hasLocalBody = !isTopLevel && seq.some((n) => n.type === "body");
     if (!hasLocalBody) {
-      const parts = nodes
+      const parts = seq
         .map((node, idx) => (node.type === "body" ? "" : emitNode(node, `${slotPrefix}.${idx}`)))
         .filter(Boolean);
       if (parts.length === 0) return "null";
@@ -99,11 +135,9 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
       return `__dil.jsx(__dil.Fragment, { __k: ${JSON.stringify(slotPrefix)} }, ${parts.join(", ")})`;
     }
 
-    // Lexical block scope for `const` / `let` declared inside `{#each}`, `{#if}`, or `<element>`:
-    // Executes in exact source order with access to loop variables (`n`, `item`, `i`).
     const blockLines: string[] = [];
     const childExprs: string[] = [];
-    nodes.forEach((node, idx) => {
+    seq.forEach((node, idx) => {
       if (node.type === "body") {
         blockLines.push(ensureSemi(sanitizeBodyStmt(node.code, false)));
       } else {
@@ -120,12 +154,12 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
     return `(() => { ${blockLines.join(" ")} return ${retExpr}; })()`;
   };
 
-  const emitChildren = (nodes: Node[], slotPrefix: string): string => {
-    const hasLocalBody = nodes.some((n) => n.type === "body");
+  const emitChildren = (seq: Node[], slotPrefix: string): string => {
+    const hasLocalBody = seq.some((n) => n.type === "body");
     if (hasLocalBody) {
-      return emitScopedSequence(nodes, slotPrefix, false);
+      return emitScopedSequence(seq, slotPrefix, false);
     }
-    return nodes
+    return seq
       .map((node, idx) => emitNode(node, `${slotPrefix}.${idx}`))
       .filter(Boolean)
       .join(", ");
@@ -237,6 +271,15 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
       propParts.push(`"__k": ${JSON.stringify(slotKey)}`);
     }
 
+    for (const [propName, propSpec] of Object.entries(schema.props)) {
+      if (propSpec.required && !(propName in node.props)) {
+        diagnostics.push({
+          code: "missing_required_prop",
+          message: `missing required prop ${node.tag}.${propName}`,
+        });
+      }
+    }
+
     for (const [name, value] of Object.entries(node.props)) {
       const spec = schema.props[name];
       if (!spec) {
@@ -252,16 +295,30 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
           diagnostics.push({ code: "invalid_enum", message: `${node.tag}.${name}=${value.value}` });
           continue;
         }
+        const schemaErrs = validatePropValue(value.value, spec, `${node.tag}.${name}`);
+        if (schemaErrs.length > 0) {
+          diagnostics.push({ code: "invalid_literal", message: schemaErrs[0] });
+          continue;
+        }
         propParts.push(`${JSON.stringify(name)}: ${JSON.stringify(value.value)}`);
       } else {
+        const sanitized = sanitizeExpr(value.code, `${node.tag}.${name}`);
+        const staticVal = tryEvalStaticLiteral(sanitized);
+        if (staticVal.ok) {
+          const schemaErrs = validatePropValue(staticVal.value, spec, `${node.tag}.${name}`);
+          if (schemaErrs.length > 0) {
+            diagnostics.push({ code: "invalid_literal", message: schemaErrs[0] });
+          }
+        }
         propParts.push(
-          `${JSON.stringify(name)}: __dilSafe(() => (${sanitizeExpr(value.code, `${node.tag}.${name}`)}), undefined)`,
+          `${JSON.stringify(name)}: __dilSafe(() => (${sanitized}), undefined)`,
         );
       }
     }
     if (node.tag === "AsyncImage") {
       const query = literalString(node.props.query) ?? "";
-      const id = literalString(node.props.id) ?? `img_${asyncRequests.length}`;
+      const id = literalString(node.props.id) ?? `img_${asyncSeq}`;
+      asyncSeq += 1;
       asyncRequests.push({ id, componentName: "AsyncImage", query });
       if (!node.props.id) propParts.push(`"id": ${JSON.stringify(id)}`);
     }
@@ -273,21 +330,50 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
   };
 
   const bodyLines: string[] = [];
-  for (const key of Object.keys(options.bindings ?? {})) {
-    if (/^[A-Za-z_][\w]*$/.test(key)) {
-      bodyLines.push(`const ${key} = __dilModelDataBindings[${JSON.stringify(key)}] ?? {}`);
-    }
-  }
-  // Only collect TOP-LEVEL `body` statements here; nested `body` statements inside `{#each}` / `{#if}` / `<element>`
-  // stay in their lexical block scope so loop variables like `n` work and errors remain locally isolated.
-  for (const node of parsed.nodes) {
+  const nodeExprs: string[] = [];
+
+  for (let i = 0; i < nodes.length; i += 1) {
+    const node = nodes[i];
     if (node.type === "body") {
       bodyLines.push(sanitizeBodyStmt(node.code, true));
+    } else {
+      const emitted = emitNode(node, `r.${slotOffset + i}`);
+      if (emitted) nodeExprs.push(emitted);
     }
   }
 
-  const tree = emitScopedSequence(parsed.nodes, "r", true);
-  const code = [
+  return {
+    bodyLines,
+    nodeExprs,
+    constants,
+    diagnostics,
+    asyncRequests,
+    nextSlotOffset: slotOffset + nodes.length,
+    nextConstOffset: constId,
+    nextStateSeqOffset: stateSeq,
+    nextAsyncOffset: asyncSeq,
+  };
+}
+
+export function assembleCompiledProgram(
+  bindingKeys: string[],
+  bodyLines: string[],
+  nodeExprs: string[],
+): string {
+  const bindingDecls: string[] = [];
+  for (const key of bindingKeys) {
+    if (/^[A-Za-z_][\w]*$/.test(key)) {
+      bindingDecls.push(`const ${key} = __dilModelDataBindings[${JSON.stringify(key)}] ?? {}`);
+    }
+  }
+  const tree =
+    nodeExprs.length === 0
+      ? "null"
+      : nodeExprs.length === 1
+        ? nodeExprs[0]
+        : `__dil.jsx(__dil.Fragment, { __k: "r" }, ${nodeExprs.join(", ")})`;
+
+  return [
     "function __dilSafe(evaluate, failureValue) {",
     "  try { return evaluate(); } catch { return failureValue; }",
     "}",
@@ -297,10 +383,55 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
     "DIL.render(__dil.jsx(() => {",
     "  const __dilConstants = DIL.useConstants();",
     "  const __dilModelDataBindings = DIL.useAppData((appData) => appData.opGenui?.modelDataBindings ?? {});",
+    ...bindingDecls.map((line) => `  ${ensureSemi(line)}`),
     ...bodyLines.map((line) => `  ${ensureSemi(line)}`),
     `  return ${tree};`,
     '}, { key: "body:2" }));',
   ].join("\n");
+}
+
+export function compileDil(source: string, options: CompileOptions = {}): CompiledProgram {
+  const format = options.format ?? "dil";
+  const catalog = options.catalog ?? CATALOG;
+  const maxSourceLength = options.limits?.maxSourceLength ?? DEFAULT_COMPILER_LIMITS.maxSourceLength;
+  const maxAstDepth = options.limits?.maxAstDepth ?? DEFAULT_COMPILER_LIMITS.maxAstDepth;
+  const maxNodes = options.limits?.maxNodes ?? DEFAULT_COMPILER_LIMITS.maxNodes;
+
+  const limitDiagnostics: Diagnostic[] = [];
+  let effectiveSource = source;
+  if (effectiveSource.length > maxSourceLength) {
+    limitDiagnostics.push({
+      code: "resource_limit",
+      message: `source length (${effectiveSource.length}) exceeds maxSourceLength (${maxSourceLength})`,
+    });
+    effectiveSource = effectiveSource.slice(0, maxSourceLength);
+  }
+
+  const repaired = repairPartial(effectiveSource, { implicitClose: format === "mdx", catalog });
+  const parsed = parseDil(repaired.source, catalog);
+  const diagnostics: Diagnostic[] = [...limitDiagnostics, ...parsed.diagnostics];
+  const budgetState = checkAstBudget(parsed.nodes, maxAstDepth, maxNodes);
+  if (budgetState.exceededDepth) {
+    diagnostics.push({
+      code: "resource_limit",
+      message: `AST nesting depth (${budgetState.maxDepth}) exceeds maxAstDepth (${maxAstDepth})`,
+    });
+  }
+  if (budgetState.exceededNodes) {
+    diagnostics.push({
+      code: "resource_limit",
+      message: `AST node count (${budgetState.nodeCount}) exceeds maxNodes (${maxNodes})`,
+    });
+  }
+
+  const frag = compileAstFragment(parsed.nodes, { catalog });
+  diagnostics.push(...frag.diagnostics);
+
+  const code = assembleCompiledProgram(
+    Object.keys(options.bindings ?? {}),
+    frag.bodyLines,
+    frag.nodeExprs,
+  );
 
   const appData = emptyAppData();
   appData.opGenui.modelDataBindings = options.bindings ?? {};
@@ -308,13 +439,13 @@ export function compileDil(source: string, options: CompileOptions = {}): Compil
 
   return {
     code,
-    constants,
+    constants: frag.constants,
     fallbackMarkdown: renderHighFidelityFallbackMarkdown(parsed.nodes, options.bindings ?? {}),
     diagnostics,
     recoveryDiagnostics: repaired.diagnostics,
     appData,
     repairedSource: repaired.source,
-    asyncRequests,
+    asyncRequests: frag.asyncRequests,
   };
 }
 
@@ -435,7 +566,9 @@ export function scanAppBlockSecurity(rawHtml: string): string | null {
 function rewriteExpr(code: string): string {
   return code
     .replace(/\buseState\s*\(/g, "DIL.useState(")
-    .replace(/\bDIL\.DIL\.useState\s*\(/g, "DIL.useState(");
+    .replace(/\bDIL\.DIL\.useState\s*\(/g, "DIL.useState(")
+    .replace(/\buseQuery\s*\(/g, "DIL.useQuery(")
+    .replace(/\bDIL\.DIL\.useQuery\s*\(/g, "DIL.useQuery(");
 }
 
 function injectStateKey(code: string, nextAnon: () => string): string {
@@ -463,7 +596,64 @@ export function literalMatches(kind: string, value: unknown): boolean {
   if (kind === "boolean") return typeof value === "boolean";
   if (kind === "number") return typeof value === "number";
   if (kind === "string") return typeof value === "string";
+  if (kind === "array") return Array.isArray(value);
+  if (kind === "object") return Boolean(value && typeof value === "object" && !Array.isArray(value));
+  if (kind === "union") return true;
   return true;
+}
+
+export function tryEvalStaticLiteral(code: string): { ok: true; value: unknown } | { ok: false } {
+  const trimmed = code.trim();
+  if (!trimmed.startsWith("[") && !trimmed.startsWith("{")) return { ok: false };
+  try {
+    const val = evaluateSafeExpr(trimmed, createBaseSafeEnv(), {
+      maxSteps: 500,
+      strictReferences: true,
+    });
+    return { ok: true, value: val };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export function checkAstBudget(
+  nodes: Node[],
+  maxDepth: number,
+  maxNodes: number,
+): { nodeCount: number; maxDepth: number; exceededDepth: boolean; exceededNodes: boolean } {
+  let nodeCount = 0;
+  let observedDepth = 0;
+
+  const walk = (list: Node[], depth: number) => {
+    if (depth > observedDepth) observedDepth = depth;
+    for (const node of list) {
+      nodeCount += 1;
+      if (nodeCount > maxNodes) return;
+      if (node.type === "element" || node.type === "heading" || node.type === "paragraph" || node.type === "bold" || node.type === "italic" || node.type === "link" || node.type === "blockquote") {
+        if (depth < maxDepth + 1) walk(node.children, depth + 1);
+      } else if (node.type === "if") {
+        for (const b of node.branches) {
+          if (depth < maxDepth + 1) walk(b.children, depth + 1);
+        }
+      } else if (node.type === "each") {
+        if (depth < maxDepth + 1) walk(node.children, depth + 1);
+      } else if (node.type === "list") {
+        for (const item of node.items) {
+          if (depth < maxDepth + 1) walk(item, depth + 1);
+        }
+      } else if (node.type === "md_table") {
+        for (const col of node.columns) walk(col, depth + 1);
+        for (const row of node.rows) for (const cell of row) walk(cell, depth + 1);
+      }
+    }
+  };
+  walk(nodes, 1);
+  return {
+    nodeCount,
+    maxDepth: observedDepth,
+    exceededDepth: observedDepth > maxDepth,
+    exceededNodes: nodeCount > maxNodes,
+  };
 }
 
 function literalString(value: ExprValue | undefined): string | null {
@@ -480,16 +670,29 @@ function literalString(value: ExprValue | undefined): string | null {
  * - Active `{#if}` branch only (never concatenating mutually exclusive branches like "已包邮需付运费")
  * - `{#each}` items, `<table>` GFM tables, `<stat>` KPIs, `<codeblock>`, `<blockquote>`, and `<link>`!
  */
-export function renderHighFidelityFallbackMarkdown(
-  nodes: Node[],
-  bindings: Record<string, unknown> = {},
-): string {
+export type FallbackSession = {
+  /** Permanently evaluate and render committed top-level AST nodes (mutates top-level env for `body` decls) */
+  commit(nodes: Node[]): string;
+  /** Render the active uncommitted tail inside a child scope without polluting top-level env */
+  renderTail(nodes: Node[]): string;
+};
+
+export function createFallbackSession(bindings: Record<string, unknown> = {}): FallbackSession {
   const noop = () => undefined;
+  const mockQuery = (_name: unknown, _params?: unknown, fallback?: unknown) => ({
+    data: fallback,
+    loading: false,
+    status: "idle",
+    error: undefined,
+    refetch: noop,
+  });
   const rootEnv = createBaseSafeEnv({
     ...bindings,
     useState: (init: unknown) => [init, noop],
+    useQuery: mockQuery,
     DIL: {
       useState: (init: unknown) => [init, noop],
+      useQuery: mockQuery,
     },
     GenUI: new Proxy({}, { get: () => noop }),
   });
@@ -510,7 +713,6 @@ export function renderHighFidelityFallbackMarkdown(
     );
     if (stateMatch) {
       const [, name, setter, initRaw] = stateMatch;
-      // Strip optional `, { key: ... }`
       const initRes = initRaw.trim() ? tryEval(`[${initRaw}]`, env) : { ok: true, value: [undefined] };
       const initVal = Array.isArray(initRes.value) ? initRes.value[0] : undefined;
       env.define(name, initVal, true);
@@ -530,8 +732,8 @@ export function renderHighFidelityFallbackMarkdown(
     return tryEval(prop.code, env).value;
   };
 
-  const walkSeq = (seq: Node[], env: SafeEnv): string => {
-    const childEnv = new SafeEnv(env);
+  const walkSeq = (seq: Node[], env: SafeEnv, isolateScope = true): string => {
+    const childEnv = isolateScope ? new SafeEnv(env) : env;
     let out = "";
     for (const n of seq) {
       if (n.type === "body") {
@@ -595,7 +797,6 @@ export function renderHighFidelityFallbackMarkdown(
           if (cond.ok && Boolean(cond.value)) {
             return walkSeq(branch.children, env);
           }
-          // If condition itself could not be evaluated, take the primary branch only rather than merging conflicting branches
           if (!cond.ok) {
             return walkSeq(branch.children, env);
           }
@@ -666,7 +867,22 @@ export function renderHighFidelityFallbackMarkdown(
     }
   };
 
-  return walkSeq(nodes, rootEnv).replace(/\n{3,}/g, "\n\n").trim();
+  return {
+    commit(nodes: Node[]): string {
+      return walkSeq(nodes, rootEnv, false);
+    },
+    renderTail(nodes: Node[]): string {
+      return walkSeq(nodes, rootEnv, true);
+    },
+  };
+}
+
+export function renderHighFidelityFallbackMarkdown(
+  nodes: Node[],
+  bindings: Record<string, unknown> = {},
+): string {
+  const session = createFallbackSession(bindings);
+  return session.renderTail(nodes).replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function formatGfmTable(columns: string[], rows: string[][]): string {

@@ -7,6 +7,7 @@ import {
   createBaseSafeEnv,
   evaluateSafeExpr,
   executeSafeProgram,
+  markSafeCallable,
   SafeEnv,
   WatchdogStepError,
 } from "./safe-expr.ts";
@@ -24,6 +25,7 @@ export type MdxEvalHooks = {
     key: string,
     opts?: { sensitive?: boolean; setterName?: string },
   ) => [unknown, (value: unknown) => void];
+  useQuery?: (name: unknown, params?: unknown, fallback?: unknown) => unknown;
   GenUI: Record<string, unknown>;
   catalog?: ComponentCatalog;
 };
@@ -32,8 +34,15 @@ export function evaluateMdx(source: string, appData: AppData, hooks: MdxEvalHook
   const catalog = hooks.catalog ?? CATALOG;
   const parsed = parseDil(source, catalog);
   const frozenBindings = freezePlainBindings(appData.opGenui.modelDataBindings ?? {});
+  const useQueryFn = markSafeCallable((name: unknown, params?: unknown, fallback?: unknown) =>
+    hooks.useQuery
+      ? hooks.useQuery(name, params, fallback)
+      : Object.freeze({ data: fallback, loading: false, status: "idle", error: undefined }),
+  );
   const rootEnv = createBaseSafeEnv({
     GenUI: hooks.GenUI,
+    useQuery: useQueryFn,
+    DIL: Object.freeze({ useQuery: useQueryFn }),
     ...frozenBindings,
   });
 

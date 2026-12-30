@@ -1,4 +1,4 @@
-import { createReadStream } from "node:fs";
+import { createReadStream, existsSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
@@ -6,7 +6,9 @@ import { fileURLToPath } from "node:url";
 import { handleApi } from "./api.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const distDir = path.resolve(__dirname, "../dist");
+const distDir = existsSync(path.resolve(__dirname, "../dist"))
+  ? path.resolve(__dirname, "../dist")
+  : path.resolve(__dirname, "../../dist");
 const PORT = Number(process.env.PORT ?? 3000);
 const HOST = process.env.HOST ?? "0.0.0.0";
 

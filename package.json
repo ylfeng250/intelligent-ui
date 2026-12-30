@@ -22,12 +22,12 @@
     "chatgpt"
   ],
   "engines": {
-    "node": ">=22.18.0"
+    "node": ">=20.0.0"
   },
   "type": "module",
   "files": [
     "bin",
-    "src",
+    "dist-sdk",
     "public/iui-sandbox.html",
     "docs/*.md",
     "examples/*.ts",
@@ -42,25 +42,46 @@
     "intelligent-ui": "./bin/intelligent-ui.mjs"
   },
   "exports": {
-    ".": "./src/sdk/index.ts",
-    "./catalog": "./src/sdk/catalog.ts",
-    "./prompt": "./src/sdk/prompt.ts",
-    "./validate": "./src/sdk/validate.ts",
-    "./server": "./src/sdk/server.ts",
-    "./client": "./src/sdk/client.ts",
-    "./styles.css": "./src/sdk/styles.css"
+    ".": {
+      "types": "./dist-sdk/sdk/index.d.ts",
+      "import": "./dist-sdk/sdk/index.js"
+    },
+    "./catalog": {
+      "types": "./dist-sdk/sdk/catalog.d.ts",
+      "import": "./dist-sdk/sdk/catalog.js"
+    },
+    "./prompt": {
+      "types": "./dist-sdk/sdk/prompt.d.ts",
+      "import": "./dist-sdk/sdk/prompt.js"
+    },
+    "./validate": {
+      "types": "./dist-sdk/sdk/validate.d.ts",
+      "import": "./dist-sdk/sdk/validate.js"
+    },
+    "./server": {
+      "types": "./dist-sdk/sdk/server.d.ts",
+      "import": "./dist-sdk/sdk/server.js"
+    },
+    "./client": {
+      "types": "./dist-sdk/sdk/client.d.ts",
+      "import": "./dist-sdk/sdk/client.js"
+    },
+    "./styles.css": "./dist-sdk/sdk/styles.css"
   },
   "scripts": {
-    "dev": "node server/index.ts",
-    "build": "vite build",
-    "start": "node server/prod.ts",
+    "dev": "node scripts/run-ts.mjs server/index.ts",
+    "build:sdk": "node scripts/build-sdk.mjs",
+    "build": "npm run build:sdk && vite build",
+    "prepare": "npm run build:sdk",
+    "start": "node scripts/run-ts.mjs server/prod.ts",
     "preview": "vite preview --port 5178",
-    "test": "node --test tests/*.test.ts",
+    "test": "node scripts/run-ts.mjs --test",
+    "test:compiled": "IUI_FORCE_COMPILED=1 node scripts/run-ts.mjs --test",
     "typecheck": "tsc --noEmit",
-    "bench": "node scripts/bench.ts",
-    "edge": "node scripts/edge-cases.ts",
-    "boundary": "node scripts/boundary-suite.ts",
-    "eval": "node scripts/eval-benchmark.ts"
+    "bench": "node scripts/run-ts.mjs scripts/bench.ts",
+    "edge": "node scripts/run-ts.mjs scripts/edge-cases.ts",
+    "boundary": "node scripts/run-ts.mjs scripts/boundary-suite.ts",
+    "eval": "node scripts/run-ts.mjs scripts/eval-benchmark.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
