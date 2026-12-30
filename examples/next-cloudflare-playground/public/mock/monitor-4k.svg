@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="500" viewBox="0 0 800 500">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ece9e1"/>
+      <stop offset="1" stop-color="#dbd5c9"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#143832"/>
+      <stop offset="0.55" stop-color="#0f7a5a"/>
+      <stop offset="1" stop-color="#e3a958"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <ellipse cx="400" cy="422" rx="165" ry="16" fill="#3e382e" opacity="0.16"/>
+  <!-- Stand -->
+  <rect x="372" y="346" width="56" height="62" rx="4" fill="#b4aea3"/>
+  <rect x="304" y="402" width="192" height="12" rx="6" fill="#c7c1b6"/>
+  <!-- Bezel -->
+  <rect x="170" y="96" width="460" height="264" rx="16" fill="#1f1e1c" stroke="#4b4741" stroke-width="3"/>
+  <!-- Screen -->
+  <rect x="184" y="110" width="432" height="236" rx="8" fill="url(#screen)"/>
+  <!-- Minimalist UI graphic on screen -->
+  <circle cx="510" cy="186" r="46" fill="#fff" opacity="0.22"/>
+  <rect x="218" y="154" width="144" height="16" rx="8" fill="#fff" opacity="0.88"/>
+  <rect x="218" y="182" width="98" height="10" rx="5" fill="#fff" opacity="0.5"/>
+  <rect x="218" y="214" width="192" height="88" rx="10" fill="#101815" opacity="0.35"/>
+  <rect x="234" y="232" width="70" height="52" rx="6" fill="#fff" opacity="0.22"/>
+  <rect x="318" y="232" width="76" height="52" rx="6" fill="#7fd6b8" opacity="0.45"/>
+  <text x="48" y="62" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" letter-spacing="3" fill="#635b50">27&quot; 4K IPS · 98% DCI-P3</text>
+  <text x="48" y="462" font-family="ui-sans-serif, system-ui, sans-serif" font-size="20" font-weight="600" fill="#1f1b16">StudioView 27U 4K 专业显示器</text>
+  <text x="752" y="462" text-anchor="end" font-family="ui-monospace, Menlo, monospace" font-size="14" fill="#0f7a5a">90W Type-C 一线通</text>
+</svg>

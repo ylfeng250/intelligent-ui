@@ -16,7 +16,8 @@ A2UI-superset component catalog · Schema-driven MDX prompt compiler · Streamin
 
 <p>
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
-  <a href="https://ui.hopev5.com">Live Demo</a> ·
+  <a href="https://intelligent-ui-playground.bike-bike.workers.dev">Live AI Playground (BYOK)</a> ·
+  <a href="https://ui.hopev5.com">Mock Demo</a> ·
   <a href="./docs/syntax.md">Syntax Reference</a> ·
   <a href="./docs/custom-components.md">Theming & Custom Components</a> ·
   <a href="./docs/architecture.md">Architecture</a> ·
@@ -27,19 +28,26 @@ A2UI-superset component catalog · Schema-driven MDX prompt compiler · Streamin
 
 ---
 
-## Live Preview
+## Live Demos
 
-Try all 32 interactive scenarios (flagship SKU product cards, 3-column shopping shelves, Kyoto ryokan booking cards, `<AppBlock>` polyrhythm visualizer, and host thinking/tool integration demos) at **[https://ui.hopev5.com](https://ui.hopev5.com)**.
+- **Real LLM Playground on Cloudflare Workers (BYOK)**: **[https://intelligent-ui-playground.bike-bike.workers.dev](https://intelligent-ui-playground.bike-bike.workers.dev)** — Configure your own OpenAI, DeepSeek, OpenRouter, SiliconFlow, Groq, or any OpenAI-compatible API key right in the browser (stored only in `localStorage`) to generate interactive UI live. Source in [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/).
+- **32-Scenario Mock Playground (Zero Key Needed)**: **[https://ui.hopev5.com](https://ui.hopev5.com)** — Flagship SKU product cards, 3-column shopping shelves, Kyoto ryokan booking cards, custom component demo (`CouponTicket` + `BrandCallout`), `<AppBlock>` polyrhythm visualizer, and Light/Dark theme switching.
 
 <table>
   <tr>
     <td width="72%" align="center">
       <img src="./docs/images/desktop-preview.png" alt="Intelligent UI Desktop Playground" />
-      <br /><sub>Desktop Playground — Live MDX streaming, source inspector & 0-model-call local state</sub>
+      <br /><sub>Default Light Theme — Flagship SKU product card & live MDX inspector</sub>
     </td>
     <td width="28%" align="center">
-      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI Mobile Responsive View" />
-      <br /><sub>Mobile Responsive Layout</sub>
+      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI Dark Mobile Responsive View" />
+      <br /><sub>Dark Mode · Mobile Custom Components</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="./docs/images/workers-playground.png" alt="Cloudflare Workers BYOK OpenAI-Compatible Playground" />
+      <br /><sub>Next.js + Cloudflare Workers Live AI Playground (BYOK OpenAI-compatible API)</sub>
     </td>
   </tr>
 </table>
@@ -307,7 +315,8 @@ docs/
 examples/
   openai-server.ts
   react-client.tsx
-  custom-component.tsx   # Shared catalog + Vanilla DOM + React createRoot bridge + override
+  custom-component.tsx            # Shared catalog + Vanilla DOM + React createRoot bridge + override
+  next-cloudflare-playground/     # Full Next.js + Cloudflare Workers BYOK OpenAI-compatible demo
 ```
 
 ---

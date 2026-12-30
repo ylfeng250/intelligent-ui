@@ -4,6 +4,15 @@ All notable changes to **Intelligent UI** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.1] - 2026-12-30
+
+### Added
+- Full Next.js + Cloudflare Workers BYOK OpenAI-compatible live playground in `examples/next-cloudflare-playground/` (deployed at `https://intelligent-ui-playground.bike-bike.workers.dev` via `vinext` + `cf deploy`), supporting OpenAI, DeepSeek, OpenRouter, SiliconFlow, Groq, and custom `/chat/completions` endpoints with browser-only `localStorage` keys and SSRF protection.
+- Refreshed README preview visuals (`docs/images/`) showcasing the new Light/Dark theme, custom components, and Cloudflare Workers playground.
+
+### Fixed
+- Fixed `--iui-accent` and dark theme variable inheritance into `.dil-root` in `src/sdk/styles.css` so `[data-iui-accent]` and `[data-iui-theme="dark"]` set on ancestor elements apply consistently across all components, and enabled mobile wrapping on `.dil-card-head`.
+
 ## [0.4.0] - 2026-12-30
 
 ### Added

@@ -16,7 +16,8 @@ Google A2UI 严格超集目录 · Schema 驱动提示词编译器 · 流式半�
 
 <p>
   <a href="./README.md">English</a> · <strong>简体中文</strong> ·
-  <a href="https://ui.hopev5.com">在线体验</a> ·
+  <a href="https://intelligent-ui-playground.bike-bike.workers.dev">真模型在线体验 (BYOK)</a> ·
+  <a href="https://ui.hopev5.com">Mock 演示站</a> ·
   <a href="./docs/syntax.zh-CN.md">语法规范</a> ·
   <a href="./docs/custom-components.zh-CN.md">默认主题与自定义组件</a> ·
   <a href="./docs/architecture.md">架构边界</a> ·
@@ -27,19 +28,26 @@ Google A2UI 严格超集目录 · Schema 驱动提示词编译器 · 流式半�
 
 ---
 
-## 在线预览
+## 在线体验
 
-在线体验站 **[https://ui.hopev5.com](https://ui.hopev5.com)**（已适配桌面端与移动端，内置 32 个场景：旗舰耳机 SKU 商品卡、3 列桌面好物货架、京都旅馆预订卡、`<AppBlock>` 复节奏可视化，以及宿主思考/工具卡片集成演示）。
+- **Cloudflare Workers 真模型工作台（自带 OpenAI 兼容 Key）**：**[https://intelligent-ui-playground.bike-bike.workers.dev](https://intelligent-ui-playground.bike-bike.workers.dev)** — 支持自由填入 OpenAI、DeepSeek、OpenRouter、硅基流动、Groq 或任意 OpenAI-Like 接口（密钥仅存浏览器 `localStorage`），实测大模型实时长出可交互界面。完整源码见 [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/)。
+- **32 场景免 Key Mock 演示站**：**[https://ui.hopev5.com](https://ui.hopev5.com)** — 内置旗舰耳机 SKU 商品卡、3 列桌面好物货架、京都旅馆预订卡、自定义组件演示（`CouponTicket` + `BrandCallout`）、`<AppBlock>` 复节奏可视化与浅色/深色一键切换。
 
 <table>
   <tr>
     <td width="72%" align="center">
-      <img src="./docs/images/desktop-preview.png" alt="Intelligent UI 桌面端演示站" />
-      <br /><sub>桌面端演示站 — 流式 MDX 渲染、源码/性能检查器与 0 次模型调用本地交互</sub>
+      <img src="./docs/images/desktop-preview.png" alt="Intelligent UI 浅色默认主题演示站" />
+      <br /><sub>全新默认浅色主题 — 旗舰耳机 SKU 商品卡与实时 MDX 检查器</sub>
     </td>
     <td width="28%" align="center">
-      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI 移动端适配视图" />
-      <br /><sub>移动端自适应布局</sub>
+      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI 深色移动端自适应视图" />
+      <br /><sub>深色模式 · 移动端自定义组件</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="./docs/images/workers-playground.png" alt="Cloudflare Workers BYOK 真模型在线工作台" />
+      <br /><sub>Next.js + Cloudflare Workers 真模型工作台（支持任意 OpenAI 兼容接口）</sub>
     </td>
   </tr>
 </table>
