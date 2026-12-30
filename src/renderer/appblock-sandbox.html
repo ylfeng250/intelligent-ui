@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none';" />
+<style>
+  :root {
+    --viz-bg: #ffffff;
+    --viz-panel: #f8fafc;
+    --viz-text: #0f172a;
+    --viz-muted: #64748b;
+    --viz-border: rgba(15, 23, 42, 0.12);
+    --viz-accent: #2563eb;
+    --viz-accent-soft: #eff6ff;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 16px;
+    background: var(--viz-bg);
+    color: var(--viz-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", ui-sans-serif, system-ui, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+  button {
+    font: inherit;
+    cursor: pointer;
+    border-radius: 10px;
+    border: 1px solid var(--viz-border);
+    background: var(--viz-bg);
+    color: var(--viz-text);
+    padding: 6px 14px;
+  }
+  button.primary {
+    background: var(--viz-accent);
+    border-color: var(--viz-accent);
+    color: #fff;
+  }
+</style>
+</head>
+<body>
+<div id="iui-app"></div>
+<script>
+(function(){
+  try { window.open = function(){ return null; }; } catch (e) {}
+  document.addEventListener("click", function(ev){
+    var a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    if (a) ev.preventDefault();
+  }, true);
+  document.addEventListener("submit", function(ev){ ev.preventDefault(); }, true);
+
+  var params = new URLSearchParams(location.search);
+  var blockId = params.get("id") || "";
+  var mounted = false;
+
+  function report(){
+    try {
+      var h = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight);
+      parent.postMessage({ __appBlockId: blockId, height: h }, "*");
+    } catch (e) {}
+  }
+
+  window.addEventListener("message", function(ev){
+    var d = ev.data;
+    if (!d || typeof d !== "object" || d.__iuiMountAppBlock !== blockId || mounted) return;
+    mounted = true;
+    if (d.themeVars && typeof d.themeVars === "object") {
+      for (var k in d.themeVars) {
+        if (Object.prototype.hasOwnProperty.call(d.themeVars, k)) {
+          document.documentElement.style.setProperty(k, d.themeVars[k]);
+        }
+      }
+    }
+    var root = document.getElementById("iui-app");
+    root.innerHTML = String(d.html || "");
+    var scripts = Array.prototype.slice.call(root.querySelectorAll("script"));
+    for (var i = 0; i < scripts.length; i++) {
+      var old = scripts[i];
+      if (old.src) { old.remove(); continue; }
+      var s = document.createElement("script");
+      s.textContent = old.textContent;
+      if (old.parentNode) old.parentNode.replaceChild(s, old);
+    }
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(report).observe(document.body);
+    }
+    report();
+  });
+
+  parent.postMessage({ __appBlockReady: blockId }, "*");
+})();
+</script>
+</body>
+</html>

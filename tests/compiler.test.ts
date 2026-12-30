@@ -56,11 +56,11 @@ test("unknown component is dropped but children remain", () => {
   assert.ok(Object.values(compiled.constants).includes("keep me"));
 });
 
-test("fallback markdown keeps prose and omits computed values", () => {
+test("fallback markdown keeps prose and preserves initial computed values", () => {
   const compiled = compileDil(TEAM);
   assert.match(compiled.fallbackMarkdown, /Team plan estimate/);
   assert.match(compiled.fallbackMarkdown, /monthly price/);
-  assert.equal(compiled.fallbackMarkdown.includes("232"), false);
+  assert.equal(compiled.fallbackMarkdown.includes("232"), true);
 });
 
 test("handles indented {/each}, {:else}, and {/if} without misparsing as regex interpolation", () => {

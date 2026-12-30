@@ -4,7 +4,7 @@
 
 **受 ChatGPT Intelligent UI 启发的开源交互式 Markdown / MDX 渲染引擎**
 
-Google A2UI 严格超集目录 · Schema 驱动提示词编译器 · 流式半成品修补 · 静态校验与 CLI · Web Worker 隔离沙箱 · 零运行时依赖
+覆盖 Google A2UI Basic Catalog 全部 18 项组件原语 + 18 项扩展 · Schema 驱动提示词编译器 · 流式半成品修补 · 零 `eval` 受限 AST 沙箱运行时 · 零运行时依赖
 
 <p>
   <a href="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -71,11 +71,11 @@ flowchart LR
 本库定位非常纯粹：**一个「增强版 Markdown / MDX 交互渲染引擎」**（原位替代 `<ReactMarkdown />`），**绝不定义或绑死上游 Agent 协议**。详见 [`docs/architecture.md`](./docs/architecture.md)。
 
 - **SDK 只负责 5 件事**：
-  1. `intelligent-ui/catalog`：Google A2UI Basic Catalog 的严格超集（覆盖全部 18 个 A2UI 原语 + `grid` / `table` / `chart` / `stat` / `progress` / `badge` / `switch` / `cite` / `AsyncImage` / `AppBlock`），支持 `extendCatalog` 扩展；
-  2. `intelligent-ui/prompt`：`buildSystemPrompt()` 由 Catalog 自动编译 MDX/DIL 提示词；`buildModelMessages()` 保证历史助手消息原文不动（保护 Prompt Cache），仅在最新用户轮附带 `genui_state_snapshots`；
-  3. `intelligent-ui/validate`：`validateMdx()` / `autoFixMdx()` / `formatValidationFeedback()` 提供静态语法/Catalog/枚举/Hook/安全黑名单校验与 LLM 自修复反馈（并内置 `intelligent-ui` CLI）；
-  4. `intelligent-ui/server`：`createStreamCompiler()` 只吃纯文本增量 `push(delta: string)` 与可选的只读数据绑定 `setBinding(name, data)`，不接管宿主的 SSE/WebSocket 协议；
-  5. `intelligent-ui/client`：`createIntelligentUISurface()` 在沙箱 Worker 中运行并原地无闪烁渲染 DOM，只向外暴露 `onStateChange` 与 `onAction`。
+  1. `intelligent-ui/catalog`：覆盖 Google A2UI Basic Catalog 全部 18 个 UI 原语 + `grid` / `table` / `chart` / `stat` / `progress` / `badge` / `switch` / `form` / `codeblock` / `blockquote` / `link` / `cite` / `AsyncImage` / `AppBlock`，内置表单校验与 WAI-ARIA 无障碍属性，支持 `extendCatalog` 扩展；
+  2. `intelligent-ui/prompt`：`buildSystemPrompt()` 由 Catalog 与客户端能力协商（`ClientCapabilities`：视口/语言/主题/组件集）自动编译提示词；`buildModelMessages()` 保持历史助手消息原文不动（保护 Prompt Cache），仅导出用户修改过的脏状态（自动剔除密码敏感字段并转义 XML 分隔符），同时通过 `<genui_binding_facts>` 保留多轮绑定真值；
+  3. `intelligent-ui/validate`：`validateMdx()` / `autoFixMdx()` / `formatValidationFeedback()` 基于零 `eval` 的 AST 解析器提供语法、目录、枚举、Hook 与安全能力扫描（原生兼容 Cloudflare Workers，内置 `intelligent-ui` CLI）；
+  4. `intelligent-ui/server`：`createStreamCompiler()` 消费纯文本增量 `push(delta)` 与只读绑定 `setBinding` / 流后实时更新 `pushDataUpdate`，输出带协议版本、单调序号（支持 `getEventsSince` 断线续传）、异步超时保护与 `toArchive()` 标准存档的紧凑增量帧；
+  5. `intelligent-ui/client`：`createIntelligentUISurface()` 多路复用共享 Web Worker 沙箱，支持带 `key` 的原地 DOM 协调（输入框不失焦）、`strict-bindings` 媒体 URL 防外传策略、用户手势强校验动作闭环与异步 `onAction` 状态回传。
 - **宿主应用 / Agent 框架继续完全掌控**：思考过程（`thinking`）、工具调用卡片（`tool_call` / `tool_result`）、来源引用、鉴权与传输协议。在你的消息 `parts[]` 渲染列表里，思考和工具由宿主自己画，文本块原位放 `<IntelligentUISurface />` 即可；如需让 UI 引用工具返回的真实价格/库存，调用一次 `compiler.setBinding("product", toolResult)` 即可零耦合打通。
 
 *(注：本仓库演示页中的思考过程与工具调用条位于演示宿主层 [`src/app/agent-trace.ts`](./src/app/agent-trace.ts)，仅作为集成范例，不属于 SDK。)*
@@ -89,7 +89,7 @@ flowchart LR
 | 描述格式 | **流式 MDX + `useState`**（兼容 DIL） | JSONL 扁平邻接表 | JSON / JSON Patch | 紧凑 DSL（`openui-lang`） |
 | 正文与 UI 混排 | **同一流内原生 Markdown + JSX 混排** | 独立 Surface 消息 | 组件树 | DSL 树 |
 | 本地响应式状态（0 模型调用） | **原生 `useState` + 派生表达式** | JSON Pointer 数据模型 | 状态绑定 | 有限交互状态 |
-| 组件目录覆盖 | **18/18 A2UI 严格超集 + 16 扩展组件** | 18 个 Basic Catalog 原语 | 自定义 Zod 目录 | 内置 React 组件库 |
+| 组件目录覆盖 | **18/18 A2UI 基础目录原语 + 18 扩展组件** | 18 个 Basic Catalog 原语 | 自定义 Zod 目录 | 内置 React 组件库 |
 | 静态校验与 CLI | **`validateMdx` / `autoFixMdx` / CLI** | Schema 校验重试 | `validateSpec` / `autoFixSpec` | 解析器校验 |
 | 自定义可视化逃生舱 | **`<AppBlock>` 隔离 `srcdoc` iframe** | 自定义组件注册 | 自定义组件注册 | 自定义组件注册 |
 | 运行时依赖 | **0 依赖** | 框架适配器 | React + Zod | React + 运行时 |
@@ -261,11 +261,11 @@ npx intelligent-ui prompt --format mdx
 
 | 能力 | 服务端编译模式（`wireMode: "compile"`，默认推荐） | 轻量直传模式（`wireMode: "mdx"`） |
 | --- | --- | --- |
-| 线路载荷 | 结构变更发编译后 JS + 纯文本增长发增量 `constants` + `fallbackMarkdown` | 修补后的 MDX 文本 + `appData`（0 B JS） |
-| 跨端复用 | 客户端（Web / iOS / Android）无需带 MDX 解析器，仅消费 5 条 UI Ops | 客户端需带 MDX 解析器 |
-| 错误隔离 | 编译期自动包裹 `__dilSafe(...)`，单节点报错不影响整页 | 运行时表达式 `try/catch` 隔离 |
+| 线路载荷 | 结构变更发安全程序 + 增量 `constants` 差量 + `fallbackMarkdown`（未完成帧 0 冗余快照） | 修补后的 MDX 文本 + 按需 `appData`（0 B JS） |
+| 跨端架构 | 视图层仅消费 5 条最小 UI Ops（`CREATE`/`SET`/`PLACE`/`REMOVE`/`TEXT`），状态逻辑由零 `eval` AST 解释器驱动 | 客户端本地解析修补后 MDX 并由零 `eval` AST 解释器求值 |
+| 错误隔离 | 语句与表达式双层 `__dilSafe(...)` + 2.5 万步预算，单点报错不拖垮整卡 | 语句与表达式 AST 级隔离 + 2.5 万步预算 |
 
-五层纵深安全防御：Catalog 白名单剥离 + 静态安全扫描 + Worker 原型链冻结与全局剥离 + 800ms 看门狗与 `fallbackMarkdown` 自动降级 + `<AppBlock>` 无同源权限 `srcdoc` iframe（`CSP: default-src 'none'`）。详见 [`SECURITY.md`](./SECURITY.md)。
+七层纵深安全防御：Catalog 白名单剥离 + 流式编译期 AST 安全扫描 + 零 `eval` 受限解释器（**无需开放 CSP `'unsafe-eval'`**）+ 共享复用 Worker 原型链只读封锁与 800ms 看门狗高保真降级 + 宿主动作用户手势门控 + `strict-bindings` 媒体 URL 防外传与密码状态脱敏 + `<AppBlock>` `/iui-sandbox.html` 独立沙箱 CSP。详见 [`SECURITY.md`](./SECURITY.md)。
 
 ---
 

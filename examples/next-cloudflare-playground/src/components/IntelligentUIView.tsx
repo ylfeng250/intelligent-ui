@@ -13,7 +13,7 @@ type Props = {
   messageId: string;
   patches: IncomingStreamEvent[];
   onStateChange?: (messageId: string, state: Record<string, unknown>) => void;
-  onAction?: (action: IntelligentUIAction, state: Record<string, unknown>) => void;
+  onAction?: (action: IntelligentUIAction, state: Record<string, unknown>) => unknown | Promise<unknown>;
   onOps?: (ops: unknown[], meta: { renderMs: number; opCount: number }) => void;
   onInteraction?: () => void;
   onError?: (message: string) => void;
@@ -44,12 +44,13 @@ export function IntelligentUIView({
     const surface = createIntelligentUISurface({
       container: el,
       messageId,
+      appBlockSandboxUrl: "/iui-sandbox.html",
       stateAdapter: sharedStateAdapter,
       onStateChange(id, state) {
         callbacksRef.current.onStateChange?.(id, state);
       },
       onAction(action) {
-        callbacksRef.current.onAction?.(action, surface.getState());
+        return callbacksRef.current.onAction?.(action, surface.getDirtyState());
       },
       onOps(ops, meta) {
         callbacksRef.current.onOps?.(ops, meta);
@@ -71,7 +72,6 @@ export function IntelligentUIView({
     el.addEventListener("change", handleUserInput, true);
 
     void surface.hydrate().then(() => {
-      // Replay any patches that arrived while hydrating
       for (let i = appliedCountRef.current; i < patches.length; i += 1) {
         surface.pushEvent(patches[i]);
         appliedCountRef.current = i + 1;

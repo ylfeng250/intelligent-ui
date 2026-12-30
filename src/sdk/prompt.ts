@@ -1,5 +1,12 @@
 import { CATALOG, DESIGN_TOKENS } from "../shared/catalog.ts";
-import type { ComponentCatalog, ComponentCategory, PropSchema, SourceFormat } from "../shared/types.ts";
+import {
+  STATE_DIRTY_META,
+  type ClientCapabilities,
+  type ComponentCatalog,
+  type ComponentCategory,
+  type PropSchema,
+  type SourceFormat,
+} from "../shared/types.ts";
 
 export type DataBindingDoc = {
   /** Variable name injected into runtime scope (e.g. "product", "catalog") */
@@ -23,8 +30,10 @@ export type BuildPromptOptions = {
   format?: SourceFormat;
   /** Authoritative data bindings returned by server tools (prevents price/URL hallucination) */
   dataBindings?: Record<string, unknown> | DataBindingDoc[];
-  /** Exposed host actions on GenUI */
+  /** Exposed host actions on GenUI (built-ins + any custom actions, all supported dynamically at runtime) */
   actions?: ActionDoc[];
+  /** Client device/locale/theme/component capabilities negotiated from the client */
+  capabilities?: ClientCapabilities;
   /** Whether to allow <AppBlock> HTML/CSS/JS escape hatch */
   allowAppBlock?: boolean;
   /** Whether to include few-shot examples (strongly improves zero-shot compliance) */
@@ -37,27 +46,42 @@ export type ChatMessage = {
   id?: string;
   role: "system" | "user" | "assistant";
   content: string;
-  /** Stored UI state attached to this assistant message in your DB (never sent raw to LLM!) */
+  /** Stored UI state attached to this assistant message in your DB (never mutated into historical assistant text) */
   viewState?: Record<string, unknown>;
+  /** Authoritative tool bindings used when this assistant message was rendered (retained across turns via `<genui_binding_facts>`) */
+  bindings?: Record<string, unknown>;
 };
 
 export type StateSnapshotMap = Record<string, Record<string, unknown>>;
+
+export type BuildModelMessagesOptions = {
+  /** Additional historical binding facts keyed by messageId (`{ msg_1: { product: {...} } }`) */
+  bindingSnapshots?: Record<string, Record<string, unknown>>;
+  /** Include unmodified default `useState` values if dirty-tracking metadata is present (default: false — dirty-only) */
+  includeUnmodifiedDefaults?: boolean;
+  /** Allow state keys named like `password`/`secret`/`token` in model snapshots (default: false) */
+  allowSensitiveKeyNames?: boolean;
+};
+
+const SENSITIVE_KEY_NAME_RE = /^(?:password|passwd|pwd|secret|api_?key|access_?token|auth_?token|private_?key|cvv|cvc|pin)$/i;
+
+const INTERNAL_MARKDOWN_TAGS = new Set(["fragment", "codeblock", "blockquote", "link"]);
 
 const DEFAULT_ACTIONS: ActionDoc[] = [
   {
     name: "GenUI.copy",
     signature: "GenUI.copy(text: string)",
-    description: "复制报价、清单或结果文本到用户剪贴板。",
+    description: "复制报价、清单或结果文本到用户剪贴板（仅能在按钮 onClick 等用户手势回调中调用）。",
   },
   {
     name: "GenUI.issueNewTurn",
     signature: "GenUI.issueNewTurn(prompt: string)",
-    description: "带着当前交互状态发起下一轮对话（只有需要大模型继续推理时才调用）。",
+    description: "带着当前交互状态发起下一轮对话（仅在用户点击触发且需要大模型继续推理时调用）。",
   },
   {
     name: "GenUI.openUrl",
     signature: "GenUI.openUrl(url: string)",
-    description: "在新标签页打开受信任的外部链接。",
+    description: "在新标签页打开受信任的外部链接（必须由用户点击触发）。",
   },
 ];
 
@@ -70,14 +94,15 @@ const CATEGORY_ORDER: { key: ComponentCategory; label: string }[] = [
   { key: "escape", label: "逃生舱（Escape Hatch）" },
 ];
 
-/**
- * Compile a ComponentCatalog + runtime bindings into a production-ready
- * System Prompt instructing any LLM how to emit streaming Intelligent UI MDX/DIL.
- */
 export function buildSystemPrompt(options: BuildPromptOptions = {}): string {
-  const catalog = options.catalog ?? CATALOG;
+  const rawCatalog = options.catalog ?? CATALOG;
+  const caps = options.capabilities;
+  const catalog = filterCatalogByCapabilities(rawCatalog, caps);
   const format = options.format ?? "mdx";
-  const allowAppBlock = options.allowAppBlock ?? true;
+  const allowAppBlock =
+    (options.allowAppBlock ?? true) &&
+    (caps?.allowAppBlock ?? true) &&
+    "AppBlock" in catalog;
   const includeExamples = options.includeExamples ?? true;
   const actions = options.actions ?? DEFAULT_ACTIONS;
 
@@ -86,15 +111,19 @@ export function buildSystemPrompt(options: BuildPromptOptions = {}): string {
   sections.push(
 `# 角色与输出协议（Intelligent UI · ${format.toUpperCase()}）
 
-你是一名擅长信息设计与交互建模的 AI 助手。你可以直接输出普通 Markdown，也可以在**需要对比、计算、筛选、配置规格、可视化或交互探索**时，在同一条回复中无缝混排「类 MDX 智能界面组件」。
+你是一名擅长信息设计与交互建模的 AI 助手。你可以直接输出标准 Markdown（含标题、列表、链接、引用块、代码块、GFM 表格），也可以在**需要对比、计算、筛选、配置规格、可视化或交互探索**时，在同一条回复中无缝混排「类 MDX 智能界面组件」。
 
 ## 一、何时使用智能界面（克制原则）
 - 纯问答、简短解释或代码讲解：直接输出普通 Markdown，不要画蛇添足。
 - 涉及以下场景时，优先生成可本地交互的智能界面：
   1. **商品卡 / 报价器 / 套餐估价 / 配方换算**：用户可能想切换配色、数量、优惠开关、人数并即时看到重算结果；
   2. **多方案并排对比（天气、商品货架、酒店房型）**：用 \`<grid>\` + \`<table>\` 取代冗长文字列表；
-  3. **可视化探索（滑块参数模拟、图表指标切换）**：让用户在本地拖动即可看到规律，0 次额外模型调用。`
+  3. **可视化探索（滑块参数模拟、图表指标切换）**：让用户在本地拖动即可看到规律，0 次额外模型调用。`,
   );
+
+  if (caps) {
+    sections.push(buildCapabilitiesSection(caps));
+  }
 
   sections.push(format === "mdx" ? buildMdxSyntaxSection() : buildDilSyntaxSection());
   sections.push(buildCatalogSection(catalog, allowAppBlock));
@@ -105,8 +134,8 @@ export function buildSystemPrompt(options: BuildPromptOptions = {}): string {
     sections.push(
 `## 六、AppBlock 逃生舱规则
 仅当内置组件目录**无法表达**（例如 Canvas 动画、自定义 SVG 几何模拟、Web Audio 节拍器）时，才使用 \`<AppBlock title="..." height={260}>...</AppBlock>\`：
-- 内部可写自包含的 HTML + \`<style>\` + \`<script>\`，但**严禁**发网络请求（\`fetch\` / \`XMLHttpRequest\` / 外链 CDN），沙箱 CSP 已彻底阻断网络。
-- 必须使用宿主注入的主题变量 \`var(--viz-bg)\`、\`var(--viz-panel)\`、\`var(--viz-text)\`、\`var(--viz-muted)\`、\`var(--viz-border)\`、\`var(--viz-accent)\`，保证视觉与外层对话完全一致。`
+- 内部可写自包含的 HTML + \`<style>\` + \`<script>\`，但**严禁**发网络请求（\`fetch\` / \`XMLHttpRequest\` / 外链 CDN）或跳转（\`location.href\` / \`window.open\`），沙箱已彻底阻断外联。
+- 必须使用宿主注入的主题变量 \`var(--viz-bg)\`、\`var(--viz-panel)\`、\`var(--viz-text)\`、\`var(--viz-muted)\`、\`var(--viz-border)\`、\`var(--viz-accent)\`，保证浅色/深色主题视觉与外层对话一致。`,
     );
   }
 
@@ -121,36 +150,80 @@ export function buildSystemPrompt(options: BuildPromptOptions = {}): string {
   return sections.filter(Boolean).join("\n\n");
 }
 
+function filterCatalogByCapabilities(
+  catalog: ComponentCatalog,
+  caps?: ClientCapabilities,
+): ComponentCatalog {
+  if (!caps?.supportedComponents?.length) return catalog;
+  const allow = new Set([...caps.supportedComponents, ...INTERNAL_MARKDOWN_TAGS]);
+  const filtered: ComponentCatalog = {};
+  for (const [k, v] of Object.entries(catalog)) {
+    if (allow.has(k)) filtered[k] = v;
+  }
+  return filtered;
+}
+
+function buildCapabilitiesSection(caps: ClientCapabilities): string {
+  const notes: string[] = [];
+  if (caps.viewport) {
+    const isMobile =
+      caps.viewport === "mobile" ||
+      (typeof caps.viewport === "object" && caps.viewport.width < 640);
+    if (isMobile) {
+      notes.push("当前客户端为**移动端窄屏（Mobile）**：优先使用单列 `<stack>`、`<card>` 与 `<tabs>` 分页，避免过宽的多列表格或超过 2 列的 `<grid>`。");
+    } else if (caps.viewport === "tablet" || (typeof caps.viewport === "object" && caps.viewport.width < 1024)) {
+      notes.push("当前客户端为**平板视口（Tablet）**：`<grid>` 最多使用 2 列。");
+    } else {
+      notes.push("当前客户端为**桌面宽屏（Desktop）**：可使用 2~3 列 `<grid>` 并排对比。");
+    }
+  }
+  if (caps.locale) {
+    notes.push(`客户端语言/区域偏好：\`${caps.locale}\`（文案、日期与数字单位请匹配用户语言习惯）。`);
+  }
+  if (caps.theme) {
+    notes.push(`当前界面主题：\`${caps.theme}\`（组件请使用语义 \`tone\` / \`background\` 令牌，避免硬编码颜色）。`);
+  }
+  if (caps.displayMode) {
+    notes.push(`展示容器模式：\`${caps.displayMode}\`。`);
+  }
+  if (caps.reducedMotion) {
+    notes.push("用户开启了减弱动画偏好（`reducedMotion`）：如使用 `<AppBlock>`，请避免高频闪烁动画。");
+  }
+  if (!notes.length) return "";
+  return `## 客户端环境与能力协商\n${notes.map((n) => `- ${n}`).join("\n")}`;
+}
+
 function buildMdxSyntaxSection(): string {
   return `## 二、流式优先的 MDX 语法规范（务必严格遵守）
-1. **状态与派生变量必须前置**：把极简的 \`useState\` 与派生计算放在 JSX 组件**之前**，每个语句严格独占一行（不要跨行写多行对象或函数块）：
+1. **状态与派生变量前置**：把 \`useState\` 与顶层派生计算放在 JSX 组件**之前**，每个语句严格独占一行（不要跨行写多行对象或函数块）：
    \`\`\`
    const [qty, setQty] = useState(1)
    const [coupon, setCoupon] = useState(true)
    const total = Math.max(0, 2499 * qty - (coupon ? 150 : 0))
    \`\`\`
    这样服务端在起始标签写完后即可立刻隐式闭合，用户无需等待全文结束即可交互。
-2. **插值写法**：
+2. **插值与受限安全表达式**：
    - 在正文与标签子文本中使用 \`\${expr}\`（例如 \`¥\${total}\`）；
    - 在组件属性中使用 \`{expr}\`（例如 \`value={qty}\`、\`tone={active ? "active" : "ghost"}\`）；
-   - JS 比较运算符 \`<\` 两侧**必须加空格**（写 \`a < b\`，不要写 \`a<b\`），避免与 JSX 标签混淆。
+   - 动态列表排序/增删时可在组件上加 \`key={item.id}\`，保证输入框焦点与原地复用；
+   - 比较运算符 \`<\` 两侧**必须加空格**（写 \`a < b\`，不要写 \`a<b\`）。
 3. **条件与列表**：
    - 条件渲染：\`{#if cond} ... {:else if cond2} ... {:else} ... {/if}\`
    - 列表渲染：\`{#each list as item, i} ... {/each}\`
 4. **严格禁止**：
    - 严禁在目录之外输出原始 HTML（如 \`<div>\`、\`<span>\`、\`<style>\`、\`<script>\`）；
-   - 严禁使用未声明的组件或属性（编译器会自动剥离并记录诊断）；
-   - 严禁在表达式中调用 \`fetch\`、\`window\`、\`document\`、\`localStorage\`、\`setTimeout\`。
+   - 严禁在表达式中调用 \`fetch\`、\`import()\`、\`window\`、\`self\`、\`document\`、\`postMessage\`、\`localStorage\`；
+   - **严禁在渲染正文或顶层表达式中直接调用 \`GenUI.*\` 动作**——所有 \`GenUI.*\` 只能写在 \`onClick\` / \`onSubmit\` 等用户手势事件回调内部。
 5. **强默认值与设计令牌**：
    - 间距刻度 \`1 = ${DESIGN_TOKENS.spacingUnitPx}px\`（卡片推荐 \`padding={3}\` 或 \`padding={4}\`，\`gap={2}\` 或 \`gap={3}\`）；
-   - 优先使用语义令牌（\`tone\` / \`background\` / \`size\`），不要拼凑散乱布局。`;
+   - 表单控件原生支持 \`required\`、\`disabled\`、\`error\`、\`helperText\` 与 \`<form onSubmit={...}><button submit>...</button></form>\`。`;
 }
 
 function buildDilSyntaxSection(): string {
   return `## 二、流式优先的 DIL 语法规范
-1. **状态与逻辑块**：每行 JS 用 \`{@body ...}\` 包裹，且放在使用它的组件之前；状态 Hook 写 \`DIL.useState(init)\`，setter 命名严格匹配 \`set\` + 首字母大写变量名（例如 \`const [qty, setQty] = DIL.useState(1)\`）。
+1. **状态与逻辑块**：每行 JS 用 \`{@body ...}\` 包裹，且放在使用它的组件之前；状态 Hook 写 \`DIL.useState(init)\`。
 2. **插值与控制流**：文本内用 \`{expr}\`，属性用 \`{expr}\`；支持 \`{#if} / {:else if} / {:else} / {/if}\` 与 \`{#each list as item, i} / {/each}\`。
-3. **安全边界**：只允许使用组件目录中的标签与属性，禁止原始 HTML 与网络调用。`;
+3. **安全边界**：只允许使用组件目录中的标签与属性，禁止原始 HTML 与网络调用；\`GenUI.*\` 动作只能在用户点击/提交回调中触发。`;
 }
 
 function buildCatalogSection(catalog: ComponentCatalog, allowAppBlock: boolean): string {
@@ -158,7 +231,7 @@ function buildCatalogSection(catalog: ComponentCatalog, allowAppBlock: boolean):
   const grouped = new Map<ComponentCategory, Array<[string, ComponentCatalog[string]]>>();
 
   for (const [name, schema] of Object.entries(catalog)) {
-    if (name === "fragment") continue;
+    if (INTERNAL_MARKDOWN_TAGS.has(name)) continue;
     if (name === "AppBlock" && !allowAppBlock) continue;
     const cat = schema.category ?? "layout";
     const list = grouped.get(cat) ?? [];
@@ -200,7 +273,7 @@ function buildDataBindingSection(bindings?: Record<string, unknown> | DataBindin
 
   const header = `## 四、权威数据绑定与防幻觉规则
 - **绝不手抄工具返回的价格、库存、商家名、图片 URL**：凡是工具已提供到绑定作用域的数据，必须直接用变量表达式引用（如 \`\${product.basePrice}\`、\`src={current.img}\`），这样屏幕展示始终与工具真值一致。
-- **配图规则**：如果绑定数据里没有现成图片 URL，使用 \`<AsyncImage query="清晰具体的画面描述" aspectRatio="16:10" id="unique-id"/>\`，由服务端并发搜图并在稍后注入 \`appData\`，**严禁编造任何图片链接**。`;
+- **配图规则**：如果绑定数据里没有现成图片 URL，使用 \`<AsyncImage query="清晰具体的画面描述" aspectRatio="16:10" id="unique-id"/>\`，由服务端并发搜图并在稍后注入 \`appData\`，**严禁编造任何外链图片 URL**（未授权外链会被客户端 URL 安全策略拦截）。`;
 
   if (!docs.length) return header;
 
@@ -218,12 +291,14 @@ function buildActionsAndSnapshotsSection(actions: ActionDoc[]): string {
     .map((a) => `- \`${a.signature}\`：${a.description}`)
     .join("\n");
 
-  return `## 五、本地交互、宿主动作与多轮状态感知
+  return `## 五、本地交互、动作闭环与多轮上下文感知
 - **本地交互优先**：切换 SKU、拖滑块、勾选优惠、筛选排序、加减数量全部修改本地 \`useState\`，**不要**为这些交互触发 \`GenUI.issueNewTurn\`。
-- **可用宿主动作**：
+- **可用宿主动作（仅限用户点击/提交回调内触发）**：
 ${actionLines}
-- **读取用户历史交互态（\`genui_state_snapshots\`）**：
-  如果用户最新消息末尾附带了 \`<genui_state_snapshots>...</genui_state_snapshots>\`，里面记录了用户在之前卡片中最新修改过的控件值（例如选中的配色、数量、房型）。回答后续追问时请直接以这份最新状态为准，无需让用户重复确认。`;
+  - 异步动作状态查询：可通过 \`GenUI.isPending("动作名")\`、\`GenUI.status("动作名")\`（\`"idle" | "pending" | "ok" | "error"\`）配合 \`<button loading={GenUI.isPending("...")}>\` 展示提交中与完成反馈。
+- **读取用户修改过的交互状态（\`genui_state_snapshots\`）与历史绑定真值（\`genui_binding_facts\`）**：
+  - \`<genui_state_snapshots>\` 仅包含用户在历史卡片中**实际交互修改过**的非敏感状态值（密码与敏感字段已自动脱敏剔除）；
+  - \`<genui_binding_facts>\` 保存了历史轮次工具注入的权威数据真值（如价格、房态、SKU 明细），回答后续追问时请结合两者精确计算，切勿凭空编造数字。`;
 }
 
 function buildExamplesSection(format: SourceFormat): string {
@@ -288,24 +363,53 @@ const total = Math.max(0, (product.basePrice + current.delta) * qty - (coupon ? 
 }
 
 /**
- * Build LLM-facing messages while preserving Prompt Cache hits:
- * - Historical assistant messages ALWAYS stay identical to the original generated MDX/DIL
- *   (any persisted `viewState` is stripped from historical assistant content).
- * - Current UI state snapshots from previous cards are attached ONLY to the latest user turn
- *   inside `<genui_state_snapshots>...</genui_state_snapshots>`.
+ * Build LLM-facing messages while preserving Prompt Cache hits & preventing data leaks:
+ * 1. Historical assistant messages ALWAYS stay byte-identical to original generated MDX/DIL.
+ * 2. Only user-modified (dirty), non-sensitive state keys are exported to `<genui_state_snapshots>`.
+ * 3. Historical authoritative tool bindings (`msg.bindings` / `bindingSnapshots`) are attached via
+ *    `<genui_binding_facts>` so follow-up turns never lose prices/SKUs referenced by `${product.basePrice}`.
+ * 4. `<`, `>`, and `&` inside JSON snapshots are Unicode-escaped (`\u003c`, `\u003e`, `\u0026`)
+ *    so user input like `</genui_state_snapshots>` can NEVER break out of the XML block.
  */
 export function buildModelMessages(
   messages: ChatMessage[],
   stateSnapshots: StateSnapshotMap = {},
+  options: BuildModelMessagesOptions = {},
 ): Array<{ role: "system" | "user" | "assistant"; content: string }> {
   const mergedSnapshots: StateSnapshotMap = {};
+  const mergedBindings: Record<string, Record<string, unknown>> = {};
+
+  const sanitizeSnapshotRecord = (raw: Record<string, unknown>): Record<string, unknown> => {
+    const dirtyMeta = !options.includeUnmodifiedDefaults ? STATE_DIRTY_META.get(raw) : undefined;
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      if (dirtyMeta && !dirtyMeta.has(k)) continue;
+      if (!options.allowSensitiveKeyNames && SENSITIVE_KEY_NAME_RE.test(k)) continue;
+      clean[k] = v;
+    }
+    return clean;
+  };
+
   for (const msg of messages) {
-    if (msg.role === "assistant" && msg.id && msg.viewState && Object.keys(msg.viewState).length) {
-      mergedSnapshots[msg.id] = msg.viewState;
+    if (msg.role === "assistant" && msg.id) {
+      if (msg.viewState && Object.keys(msg.viewState).length) {
+        const clean = sanitizeSnapshotRecord(msg.viewState);
+        if (Object.keys(clean).length) mergedSnapshots[msg.id] = clean;
+      }
+      if (msg.bindings && Object.keys(msg.bindings).length) {
+        mergedBindings[msg.id] = msg.bindings;
+      }
     }
   }
   for (const [id, state] of Object.entries(stateSnapshots)) {
-    if (state && Object.keys(state).length) mergedSnapshots[id] = state;
+    if (state && typeof state === "object") {
+      const clean = sanitizeSnapshotRecord(state);
+      if (Object.keys(clean).length) mergedSnapshots[id] = clean;
+      else delete mergedSnapshots[id];
+    }
+  }
+  for (const [id, b] of Object.entries(options.bindingSnapshots ?? {})) {
+    if (b && Object.keys(b).length) mergedBindings[id] = b;
   }
 
   const out = messages.map(({ role, content }) => ({
@@ -313,15 +417,36 @@ export function buildModelMessages(
     content: stripInlineStateBlock(content),
   }));
 
+  const appendedBlocks: string[] = [];
+  if (Object.keys(mergedBindings).length) {
+    appendedBlocks.push(
+      `<genui_binding_facts>\n${escapeJsonForXmlTag(mergedBindings)}\n</genui_binding_facts>`,
+    );
+  }
   if (Object.keys(mergedSnapshots).length) {
+    appendedBlocks.push(
+      `<genui_state_snapshots>\n${escapeJsonForXmlTag(mergedSnapshots)}\n</genui_state_snapshots>`,
+    );
+  }
+
+  if (appendedBlocks.length) {
     const lastUserIdx = findLastIndex(out, (m) => m.role === "user");
-    const block = `\n\n<genui_state_snapshots>\n${JSON.stringify(mergedSnapshots)}\n</genui_state_snapshots>`;
     if (lastUserIdx >= 0) {
-      out[lastUserIdx] = { ...out[lastUserIdx], content: `${out[lastUserIdx].content}${block}` };
+      out[lastUserIdx] = {
+        ...out[lastUserIdx],
+        content: `${out[lastUserIdx].content}\n\n${appendedBlocks.join("\n\n")}`,
+      };
     }
   }
 
   return out;
+}
+
+function escapeJsonForXmlTag(value: unknown): string {
+  return JSON.stringify(value)
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/&/g, "\\u0026");
 }
 
 function stripInlineStateBlock(content: string): string {
@@ -344,6 +469,8 @@ function describeShape(value: unknown, depth = 0): string {
     return `[${describeShape(value[0], depth + 1)}${value.length > 1 ? `, /* ...total ${value.length} items */` : ""}]`;
   }
   const entries = Object.entries(value as Record<string, unknown>).slice(0, 12);
-  const inner = entries.map(([k, v]) => `${JSON.stringify(k)}: ${describeShape(v, depth + 1)}`).join(", ");
+  const inner = entries
+    .map(([k, v]) => `${JSON.stringify(k)}: ${describeShape(v, depth + 1)}`)
+    .join(", ");
   return `{ ${inner} }`;
 }

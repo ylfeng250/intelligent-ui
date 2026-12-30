@@ -1,3 +1,4 @@
+import { compileDil } from "../compiler/compile.ts";
 import {
   NativeRenderer,
   type CustomComponentContext,
@@ -6,24 +7,41 @@ import {
   type CustomComponentRenderer,
 } from "../renderer/renderer.ts";
 import { RuntimeHost } from "../runtime/host.ts";
-import type { AppData, CompiledProgram, ComponentCatalog, StreamEvent, UIOp } from "../shared/types.ts";
-import { emptyAppData } from "../shared/types.ts";
+import { CATALOG } from "../shared/catalog.ts";
+import {
+  CATALOG_VERSION,
+  emptyAppData,
+  PROTOCOL_VERSION,
+  type ActionEnvelope,
+  type ActionResultPayload,
+  type AppData,
+  type ClientCapabilities,
+  type CompiledProgram,
+  type ComponentCatalog,
+  type IntelligentUIArchive,
+  type StreamEvent,
+  type UIOp,
+  type UrlPolicy,
+} from "../shared/types.ts";
+
+export type IntelligentUIActionMeta = Partial<
+  Pick<
+    ActionEnvelope,
+    "actionId" | "surfaceId" | "seq" | "timestamp" | "userGesture" | "idempotencyKey" | "confirm"
+  >
+>;
 
 export type IntelligentUIAction =
-  | { name: "copy"; payload: string }
-  | { name: "issueNewTurn"; payload: string }
-  | { name: "openUrl"; payload: string }
-  | { name: string; payload: unknown };
+  | ({ name: "copy"; payload: string } & IntelligentUIActionMeta)
+  | ({ name: "issueNewTurn"; payload: string } & IntelligentUIActionMeta)
+  | ({ name: "openUrl"; payload: string } & IntelligentUIActionMeta)
+  | ({ name: string; payload: unknown } & IntelligentUIActionMeta);
 
 export type ViewStateAdapter = {
   load(messageId: string): Promise<Record<string, unknown>> | Record<string, unknown>;
   save(messageId: string, state: Record<string, unknown>): Promise<void> | void;
 };
 
-/**
- * Pure UI patch payload consumed by the client surface.
- * Intentionally agnostic of host Agent framing (thinking, tool calls, citations, auth, etc.).
- */
 export type IncomingStreamEvent = StreamEvent & {
   kind?: string;
   compiled?: Partial<CompiledProgram>;
@@ -47,11 +65,20 @@ export type SurfaceOptions = {
   components?: Record<string, CustomComponentRenderer>;
   /** Optional state persistence adapter (localStorage, HTTP /api/view-state, or custom DB) */
   stateAdapter?: ViewStateAdapter;
+  /** Media & link URL egress policy (defaults to `"strict-bindings"` preventing secret exfiltration) */
+  urlPolicy?: UrlPolicy;
+  /** Optional isolated HTTP sandbox page URL for `<AppBlock>` (e.g. `"/iui-sandbox.html"`) */
+  appBlockSandboxUrl?: string;
+  /** Custom synchronous confirmation hook for actions/buttons with `confirm` */
+  onConfirm?: (message: string) => boolean;
   /** Watchdog timeout in ms before isolating runaway code (default 800ms) */
   timeoutMs?: number;
-  /** Host action callback (copy, issueNewTurn, openUrl) */
-  onAction?: (action: IntelligentUIAction) => void;
-  /** Called whenever user interactions update local state */
+  /**
+   * Host action callback (`copy`, `issueNewTurn`, `openUrl`, or any custom `GenUI.*` action).
+   * May return a value or Promise — completion/errors automatically feed back into `GenUI.status(name)`!
+   */
+  onAction?: (action: IntelligentUIAction) => unknown | Promise<unknown>;
+  /** Called whenever user interactions update dirty non-sensitive local state */
   onStateChange?: (messageId: string, state: Record<string, unknown>) => void;
   /** Optional raw UIOp observer (useful for React/Vue/Native custom bridges or telemetry) */
   onOps?: (ops: UIOp[], meta: { renderMs: number; opCount: number }) => void;
@@ -63,26 +90,41 @@ export type IntelligentUISurface = {
   readonly messageId: string;
   /** Restore saved view state before streaming/replaying */
   hydrate(): Promise<boolean>;
-  /** Feed one compiled/repaired UI patch event from your host transport */
+  /** Feed one compiled/repaired UI patch event from your host transport (idempotent by `event.seq`) */
   pushEvent(event: IncomingStreamEvent): void;
+  /** Push live data binding updates directly on the client (even after streaming has finished) */
+  updateBindings(bindings: Record<string, unknown>): void;
+  /** Render a persisted `IntelligentUIArchive` record (`source + bindings + viewState + fallbackMarkdown`) */
+  loadArchive(archive: IntelligentUIArchive): Promise<void>;
   /** Optional helper to consume a standalone Intelligent UI SSE Response */
   consumeSseResponse(response: Response, signal?: AbortSignal): Promise<void>;
-  /** Current user-modified UI state for this surface (for genui_state_snapshots) */
+  /** Current public (non-sensitive) UI state for this surface */
   getState(): Record<string, unknown>;
-  /** Cleanly terminate the sandbox worker and listeners */
+  /** Only user-modified (dirty), non-sensitive UI state for `<genui_state_snapshots>` */
+  getDirtyState(): Record<string, unknown>;
+  /** Last applied `event.seq` for SSE reconnect / resumption */
+  getLastSeq(): number;
+  /** Cleanly release the surface and its multiplexed sandbox slot */
   destroy(): void;
 };
 
-/**
- * Pure interactive Markdown/MDX surface.
- * Drop it in wherever your chat UI previously rendered `<ReactMarkdown>` —
- * your host app stays in full control of thinking blocks, tool cards, and transport framing.
- */
 export function createIntelligentUISurface(options: SurfaceOptions): IntelligentUISurface {
   let latestFallback = "";
+  let latestAppData: AppData = emptyAppData();
   let currentState: Record<string, unknown> = {};
+  let currentDirtyState: Record<string, unknown> = {};
   let hasUserInteraction = false;
   let hydrated = false;
+  let hasRenderedContent = false;
+  let lastSeq = -1;
+
+  const confirmPrompt = (msg: string): boolean => {
+    if (options.onConfirm) return options.onConfirm(msg);
+    if (typeof window !== "undefined" && typeof window.confirm === "function") {
+      return window.confirm(msg);
+    }
+    return true;
+  };
 
   const renderer = new NativeRenderer(
     options.container,
@@ -90,71 +132,207 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
       hasUserInteraction = true;
       host.dispatch(fnId, args);
     },
-    { components: options.components },
+    {
+      components: options.components,
+      urlPolicy: options.urlPolicy,
+      appBlockSandboxUrl: options.appBlockSandboxUrl,
+      onConfirm: options.onConfirm,
+    },
   );
 
   const host = new RuntimeHost(
     {
       onOps(ops, meta) {
+        if (ops.length > 0) hasRenderedContent = true;
         renderer.apply(ops);
         options.onOps?.(ops, meta);
       },
-      onState(state) {
+      onState(state, dirtyState) {
         currentState = state;
-        if (Object.keys(state).length && (hasUserInteraction || hydrated)) {
-          options.onStateChange?.(options.messageId, state);
-          void options.stateAdapter?.save(options.messageId, state);
+        currentDirtyState = dirtyState ?? (hasUserInteraction || hydrated ? state : {});
+        const toSave = Object.keys(currentDirtyState).length
+          ? currentDirtyState
+          : hasUserInteraction || hydrated
+            ? state
+            : {};
+        if (Object.keys(toSave).length && (hasUserInteraction || hydrated)) {
+          options.onStateChange?.(options.messageId, toSave);
+          void options.stateAdapter?.save(options.messageId, toSave);
         }
       },
-      onAction(name, payload) {
-        if (name === "copy" || name === "issueNewTurn" || name === "openUrl") {
-          options.onAction?.({ name, payload: String(payload ?? "") });
-        } else {
-          options.onAction?.({ name, payload });
+      onAction(name, payload, envelope) {
+        // 1. Optional action-level confirmation gate
+        if (envelope?.confirm && !confirmPrompt(envelope.confirm)) {
+          host.sendActionResult({
+            actionId: envelope.actionId,
+            name,
+            status: "cancelled",
+          });
+          return;
+        }
+
+        // 2. Enforce safe URL scheme on `openUrl`
+        if (name === "openUrl") {
+          const urlStr = String(payload ?? "");
+          if (!renderer.isAllowedUrl(urlStr, "link")) {
+            const errMsg = `Blocked unsafe openUrl target: ${urlStr.slice(0, 64)}`;
+            options.onError?.(errMsg);
+            if (envelope) {
+              host.sendActionResult({
+                actionId: envelope.actionId,
+                name,
+                status: "error",
+                error: errMsg,
+              });
+            }
+            return;
+          }
+        }
+
+        const meta: IntelligentUIActionMeta = envelope
+          ? {
+              actionId: envelope.actionId,
+              surfaceId: envelope.surfaceId,
+              seq: envelope.seq,
+              timestamp: envelope.timestamp,
+              userGesture: envelope.userGesture,
+              idempotencyKey: envelope.idempotencyKey,
+              confirm: envelope.confirm,
+            }
+          : {};
+
+        const actionObj: IntelligentUIAction =
+          name === "copy" || name === "issueNewTurn" || name === "openUrl"
+            ? { name, payload: String(payload ?? ""), ...meta }
+            : { name, payload, ...meta };
+
+        try {
+          const ret = options.onAction?.(actionObj);
+          if (ret && typeof (ret as Promise<unknown>).then === "function") {
+            (ret as Promise<unknown>).then(
+              (result) => {
+                if (envelope) {
+                  host.sendActionResult({
+                    actionId: envelope.actionId,
+                    name,
+                    status: "ok",
+                    result,
+                  });
+                }
+              },
+              (err) => {
+                if (envelope) {
+                  host.sendActionResult({
+                    actionId: envelope.actionId,
+                    name,
+                    status: "error",
+                    error: err instanceof Error ? err.message : String(err),
+                  });
+                }
+              },
+            );
+          } else if (envelope) {
+            host.sendActionResult({
+              actionId: envelope.actionId,
+              name,
+              status: "ok",
+              result: ret,
+            });
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          options.onError?.(msg);
+          if (envelope) {
+            host.sendActionResult({
+              actionId: envelope.actionId,
+              name,
+              status: "error",
+              error: msg,
+            });
+          }
         }
       },
       onError(message) {
         options.onError?.(message);
-        if (latestFallback && !options.container.childElementCount) {
+        if (latestFallback && (!hasRenderedContent || !options.container.childElementCount)) {
           renderer.renderFallbackMarkdown(latestFallback);
         }
       },
       onRecover() {
+        hasRenderedContent = false;
         renderer.reset();
       },
     },
     options.timeoutMs ?? 800,
     options.catalog,
+    { surfaceId: options.messageId, shared: true },
   );
 
   const pushEvent = (event: IncomingStreamEvent) => {
-    if (event.o === "add") return;
+    if (event.o === "add") {
+      lastSeq = typeof event.seq === "number" ? event.seq : 0;
+      return;
+    }
+    if (typeof event.seq === "number") {
+      if (event.seq <= lastSeq && event.o !== "done") return;
+      lastSeq = event.seq;
+    }
+
     if (event.compiled?.fallbackMarkdown) latestFallback = event.compiled.fallbackMarkdown;
     if (event.prepared?.fallbackMarkdown) latestFallback = event.prepared.fallbackMarkdown;
 
-    if (event.prepared?.repairedSource) {
-      const appData = (event.prepared.appData ?? emptyAppData()) as AppData;
-      renderer.setAppData(appData);
-      if (event.kind !== "incomplete") {
-        host.loadMdx(event.prepared.repairedSource, appData);
-      }
+    if (event.compiled?.appData) {
+      latestAppData = event.compiled.appData;
+      renderer.setAppData(latestAppData);
+    } else if (event.prepared?.appData) {
+      latestAppData = event.prepared.appData;
+      renderer.setAppData(latestAppData);
+    }
+
+    if (event.kind === "incomplete") {
       return;
     }
 
-    if (event.compiled?.code) {
-      const appData = (event.compiled.appData ?? emptyAppData()) as AppData;
-      renderer.setAppData(appData);
+    if (event.prepared?.repairedSource !== undefined) {
+      renderer.setAppData(latestAppData);
+      host.loadMdx(event.prepared.repairedSource, latestAppData);
+      return;
+    }
+
+    if (event.compiled) {
+      renderer.setAppData(latestAppData);
       if (event.kind === "text" || event.kind === "data") {
-        host.updateData(event.compiled.constants ?? {}, appData);
-      } else if (event.kind !== "incomplete") {
-        host.load(event.compiled.code, event.compiled.constants ?? {}, appData);
+        host.updateData(event.compiled.constants ?? {}, latestAppData);
+      } else if (event.compiled.code) {
+        host.load(event.compiled.code, event.compiled.constants ?? {}, latestAppData);
       }
       return;
     }
 
-    if (event.kind === "data" && event.compiled?.appData) {
-      renderer.setAppData(event.compiled.appData);
-      host.updateData(event.compiled.constants ?? {}, event.compiled.appData);
+    // Legacy / raw JSON-Pointer `v` patch fallback (when `compiled` / `prepared` wrapper is omitted)
+    if (Array.isArray(event.v)) {
+      let patchedCode: string | undefined;
+      let patchedConsts: Record<string, string> | undefined;
+      let patchedRepaired: string | undefined;
+      for (const p of event.v) {
+        if (p.p.endsWith("/fallbackMarkdown") && typeof p.v === "string") latestFallback = p.v;
+        if (p.p.endsWith("/appData") && p.v && typeof p.v === "object") {
+          latestAppData = p.v as AppData;
+          renderer.setAppData(latestAppData);
+        }
+        if (p.p.endsWith("/code") && typeof p.v === "string") patchedCode = p.v;
+        if (p.p.endsWith("/constants") && p.v && typeof p.v === "object") {
+          patchedConsts = p.v as Record<string, string>;
+        }
+        if (p.p.endsWith("/repaired") && typeof p.v === "string") patchedRepaired = p.v;
+      }
+      if (patchedRepaired !== undefined) {
+        host.loadMdx(patchedRepaired, latestAppData);
+      } else if (patchedCode !== undefined) {
+        host.load(patchedCode, patchedConsts ?? {}, latestAppData);
+      } else if (patchedConsts !== undefined || event.kind === "data") {
+        host.updateData(patchedConsts ?? {}, latestAppData);
+      }
     }
   };
 
@@ -165,13 +343,54 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
       const saved = await options.stateAdapter.load(options.messageId);
       if (saved && Object.keys(saved).length) {
         hydrated = true;
-        currentState = saved;
+        currentState = { ...saved };
+        currentDirtyState = { ...saved };
         host.restore(saved);
         return true;
       }
       return false;
     },
     pushEvent,
+    updateBindings(bindings: Record<string, unknown>) {
+      latestAppData = {
+        opGenui: {
+          componentResults: { ...(latestAppData.opGenui?.componentResults ?? {}) },
+          modelDataBindings: {
+            ...(latestAppData.opGenui?.modelDataBindings ?? {}),
+            ...bindings,
+          },
+        },
+      };
+      renderer.setAppData(latestAppData);
+      host.updateData({}, latestAppData);
+    },
+    async loadArchive(archive: IntelligentUIArchive) {
+      latestFallback = archive.fallbackMarkdown || "";
+      latestAppData = {
+        opGenui: {
+          modelDataBindings: { ...(archive.bindings ?? {}) },
+          componentResults: { ...(archive.componentResults ?? {}) },
+        },
+      };
+      renderer.setAppData(latestAppData);
+      if (archive.viewState && Object.keys(archive.viewState).length) {
+        hydrated = true;
+        currentState = { ...archive.viewState };
+        currentDirtyState = { ...archive.viewState };
+        host.restore(archive.viewState);
+      } else {
+        await this.hydrate();
+      }
+      const catalog = options.catalog ?? CATALOG;
+      const compiled = compileDil(archive.source, {
+        format: archive.format ?? "mdx",
+        catalog,
+        bindings: archive.bindings,
+        componentResults: archive.componentResults,
+      });
+      if (compiled.fallbackMarkdown) latestFallback = compiled.fallbackMarkdown;
+      host.load(compiled.code, compiled.constants, latestAppData);
+    },
     async consumeSseResponse(response: Response, signal?: AbortSignal) {
       for await (const event of parseSseStream(response, signal)) {
         pushEvent(event);
@@ -180,6 +399,12 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
     getState() {
       return { ...currentState };
     },
+    getDirtyState() {
+      return { ...currentDirtyState };
+    },
+    getLastSeq() {
+      return lastSeq;
+    },
     destroy() {
       host.destroy();
       renderer.destroy();
@@ -187,10 +412,6 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
   };
 }
 
-/**
- * Multi-surface conversation helper: tracks all interactive surfaces in a chat thread
- * and collects `genui_state_snapshots` for the next turn without mutating historical messages.
- */
 export function createIntelligentUIConversation() {
   const surfaces = new Map<string, IntelligentUISurface>();
 
@@ -204,11 +425,12 @@ export function createIntelligentUIConversation() {
     get(messageId: string): IntelligentUISurface | undefined {
       return surfaces.get(messageId);
     },
+    /** Returns ONLY dirty (user-modified or hydrated), non-sensitive state snapshots across surfaces */
     getStateSnapshots(): Record<string, Record<string, unknown>> {
       const snapshots: Record<string, Record<string, unknown>> = {};
       for (const [id, surface] of surfaces.entries()) {
-        const state = surface.getState();
-        if (Object.keys(state).length) snapshots[id] = state;
+        const dirty = surface.getDirtyState();
+        if (Object.keys(dirty).length) snapshots[id] = dirty;
       }
       return snapshots;
     },
@@ -217,6 +439,34 @@ export function createIntelligentUIConversation() {
       surfaces.clear();
     },
   };
+}
+
+/**
+ * Browser capability detector for `buildSystemPrompt({ capabilities })` negotiation.
+ */
+export function detectClientCapabilities(
+  overrides: Partial<ClientCapabilities> = {},
+): ClientCapabilities {
+  const caps: ClientCapabilities = {};
+  if (typeof window !== "undefined") {
+    const w = window.innerWidth || 1280;
+    caps.viewport = w < 640 ? "mobile" : w < 1024 ? "tablet" : "desktop";
+    if (typeof navigator !== "undefined" && navigator.language) {
+      caps.locale = navigator.language;
+    }
+    if (typeof document !== "undefined") {
+      const attrTheme = document.documentElement?.dataset?.iuiTheme;
+      if (attrTheme === "dark" || attrTheme === "light") {
+        caps.theme = attrTheme;
+      } else if (typeof window.matchMedia === "function") {
+        caps.theme = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+    }
+    if (typeof window.matchMedia === "function") {
+      caps.reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    }
+  }
+  return { ...caps, ...overrides };
 }
 
 export async function* parseSseStream(
@@ -236,7 +486,11 @@ export async function* parseSseStream(
       const parts = buf.split("\n\n");
       buf = parts.pop() ?? "";
       for (const part of parts) {
-        const line = part.replace(/^data:\s*/, "").trim();
+        const dataLines = part
+          .split("\n")
+          .filter((l) => l.startsWith("data:"))
+          .map((l) => l.replace(/^data:\s*/, "").trim());
+        const line = dataLines.join("\n").trim();
         if (!line || line === "[DONE]") continue;
         yield JSON.parse(line) as IncomingStreamEvent;
       }
@@ -265,7 +519,10 @@ export function createLocalStorageStateAdapter(prefix = "intelligent-ui:"): View
   };
 }
 
-export function createHttpStateAdapter(endpoint = "/api/view-state", fallbackPrefix = "intelligent-ui:"): ViewStateAdapter {
+export function createHttpStateAdapter(
+  endpoint = "/api/view-state",
+  fallbackPrefix = "intelligent-ui:",
+): ViewStateAdapter {
   const local = createLocalStorageStateAdapter(fallbackPrefix);
   return {
     async load(messageId) {
@@ -292,6 +549,15 @@ export function createHttpStateAdapter(endpoint = "/api/view-state", fallbackPre
 }
 
 export {
+  CATALOG_VERSION,
+  PROTOCOL_VERSION,
+  type ActionEnvelope,
+  type ActionResultPayload,
+  type ClientCapabilities,
+  type IntelligentUIArchive,
+  type UrlPolicy,
+} from "../shared/types.ts";
+export {
   NativeRenderer,
   type CustomComponentContext,
   type CustomComponentLifecycle,
@@ -299,4 +565,4 @@ export {
   type CustomComponentRenderer,
   type NativeRendererOptions,
 } from "../renderer/renderer.ts";
-export { RuntimeHost, type HostHandlers } from "../runtime/host.ts";
+export { RuntimeHost, type HostHandlers, type RuntimeHostOptions } from "../runtime/host.ts";

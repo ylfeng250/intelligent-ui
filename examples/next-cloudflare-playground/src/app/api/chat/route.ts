@@ -5,6 +5,7 @@ import {
   buildSystemPrompt,
   createStreamCompiler,
   type ChatMessage,
+  type ClientCapabilities,
   type StateSnapshotMap,
 } from "intelligent-ui/server";
 import { HOST_TOOLS, executeHostTool } from "@/lib/tools";
@@ -35,6 +36,7 @@ type IncomingRequest = {
   messages?: ChatMessage[];
   wireMode?: "compile" | "mdx";
   genuiStateSnapshots?: StateSnapshotMap;
+  capabilities?: ClientCapabilities;
   apiConfig?: ApiConfigInput;
   testConnection?: boolean;
 };
@@ -239,6 +241,7 @@ export async function POST(req: NextRequest) {
           catalog: CATALOG,
           format: "mdx",
           dataBindings: Object.keys(bindings).length ? bindings : undefined,
+          capabilities: body.capabilities,
           allowAppBlock: true,
           includeExamples: true,
           extraRules: EXTRA_RULES,

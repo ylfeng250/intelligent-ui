@@ -4,7 +4,7 @@
 
 **Open-source Interactive Markdown / MDX UI Engine inspired by ChatGPT's Intelligent UI**
 
-A2UI-superset component catalog · Schema-driven MDX prompt compiler · Streaming partial repair · Static validator & CLI · Isolated Web Worker sandbox · Zero runtime dependencies
+A2UI-compatible component catalog (18/18 Basic Catalog primitives + 18 extensions) · Schema-driven MDX prompt compiler · Streaming partial repair · Zero-`eval` AST sandboxed Worker runtime · Zero runtime dependencies
 
 <p>
   <a href="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
@@ -71,11 +71,11 @@ flowchart LR
 `intelligent-ui` is deliberately scoped as an **enhanced Markdown / MDX interactive rendering engine** — a drop-in upgrade for `<ReactMarkdown />`. It **never defines or locks you into an upstream Agent protocol**. See [`docs/architecture.md`](./docs/architecture.md).
 
 - **The SDK owns 5 focused modules**:
-  1. `intelligent-ui/catalog` — Strict superset of the Google A2UI Basic Catalog (all 18 A2UI primitives + `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `cite`, `AsyncImage`, and `AppBlock`), extensible via `extendCatalog`.
-  2. `intelligent-ui/prompt` — `buildSystemPrompt()` compiles MDX/DIL instructions straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache) and appends `genui_state_snapshots` only to the latest user turn.
-  3. `intelligent-ui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide static syntax, catalog, enum, hook, and forbidden-identifier checks plus LLM self-correction prompts (also exposed via the `intelligent-ui` CLI).
-  4. `intelligent-ui/server` — `createStreamCompiler()` consumes **only** raw text deltas (`push(delta: string)`) and optional read-only data bindings (`setBinding(name, data)`), leaving your SSE/WebSocket/gRPC protocol untouched.
-  5. `intelligent-ui/client` — `createIntelligentUISurface()` executes compiled UI in an isolated Web Worker sandbox, performs flicker-free in-place DOM updates, and exposes only `onStateChange` and `onAction`.
+  1. `intelligent-ui/catalog` — Covers all 18 Google A2UI Basic Catalog UI primitives plus `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `form`, `codeblock`, `blockquote`, `link`, `cite`, `AsyncImage`, and `AppBlock`, with built-in form validation/ARIA props and `extendCatalog` extensibility.
+  2. `intelligent-ui/prompt` — `buildSystemPrompt()` compiles MDX/DIL instructions + negotiated `ClientCapabilities` (`viewport`, `locale`, `theme`, `supportedComponents`) straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache), exports only dirty non-sensitive state (redacting passwords & escaping XML tags), and retains historical tool bindings via `<genui_binding_facts>`.
+  3. `intelligent-ui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide zero-`eval` AST syntax, catalog, enum, hook, and capability security checks (100% Cloudflare Workers compatible, also exposed via the `intelligent-ui` CLI).
+  4. `intelligent-ui/server` — `createStreamCompiler()` consumes **only** raw text deltas (`push(delta: string)`) and authoritative read-only data bindings (`setBinding(name, data)` / post-stream `pushDataUpdate()`), emitting compact delta frames with protocol version, sequence numbers (`getEventsSince` resumability), bounded async timeouts, and `toArchive()` persistence envelopes.
+  5. `intelligent-ui/client` — `createIntelligentUISurface()` multiplexes surfaces onto a shared, zero-`eval` AST-interpreted Web Worker sandbox, performs keyed flicker-free DOM reconciliation (preserving `<input>` focus), enforces `strict-bindings` media URL policies and user-gesture action gates, and supports async `onAction` result closed loops.
 - **Your Host App / Agent Framework stays in full control of**: thinking/reasoning blocks (`thinking`), tool-call cards (`tool_call` / `tool_result`), citations, authentication, and wire framing. Render thinking and tool cards with your own components in `message.parts[]`, and drop `<IntelligentUISurface />` where `<ReactMarkdown />` used to live.
 
 *(Note: The thinking/tool trace bar in this repository's demo playground lives strictly in [`src/app/agent-trace.ts`](./src/app/agent-trace.ts) as an integration example and is not part of the SDK.)*
@@ -89,7 +89,7 @@ flowchart LR
 | Authoring format | **Streaming MDX + `useState`** (or DIL) | JSONL flat adjacency list | JSON / JSON Patch spec | Compact DSL (`openui-lang`) |
 | Natural prose + UI interleaving | **Native Markdown + JSX in one stream** | Separate surface messages | Component tree | DSL tree |
 | Local reactive state (0 LLM calls) | **Built-in `useState` + derived JS** | JSON Pointer data model | State bindings | Limited interactive state |
-| Catalog coverage | **Strict 18/18 A2UI superset + 16 extras** | 18 Basic Catalog primitives | User-defined Zod catalog | Built-in React library |
+| Catalog coverage | **18/18 A2UI Basic Catalog primitives + 18 extras** | 18 Basic Catalog primitives | User-defined Zod catalog | Built-in React library |
 | Static validator & CLI | **`validateMdx` / `autoFixMdx` / CLI** | Schema validation retries | `validateSpec` / `autoFixSpec` | Parser validation |
 | Custom visual escape hatch | **`<AppBlock>` isolated `srcdoc` iframe** | Custom component registry | Custom component registry | Custom component registry |
 | Runtime dependencies | **0** | Framework adapters | React + Zod | React + runtime |
@@ -262,11 +262,11 @@ See the full **[Syntax & Validation Reference](./docs/syntax.md)** for every com
 
 | Capability | Server-Compiled Mode (`wireMode: "compile"`, default) | Lightweight MDX Mode (`wireMode: "mdx"`) |
 | --- | --- | --- |
-| Wire payload | Compiled JS on structure changes + incremental `constants` on prose growth + `fallbackMarkdown` | Repaired MDX source + `appData` (0 B JS) |
-| Cross-platform | Clients (Web / iOS / Android) need no MDX parser — they only apply 5 UI ops | Client evaluates repaired MDX locally |
-| Fault isolation | Expressions wrapped in `__dilSafe(...)`; one broken node never blanks the page | Per-expression runtime `try/catch` isolation |
+| Wire payload | Compiled program on structure changes + incremental `constants` delta + `fallbackMarkdown` (0 B on incomplete chunks) | Repaired MDX source + `appData` (0 B JS) |
+| Cross-platform | UI layer applies 5 minimal UI Ops (`CREATE`/`SET`/`PLACE`/`REMOVE`/`TEXT`); reactive state runs in the zero-`eval` AST interpreter | Client parses repaired MDX + runs zero-`eval` AST interpreter locally |
+| Fault isolation | Per-statement & per-expression `__dilSafe(...)` + 25k-step budget; one broken node never blanks the card | Per-statement & per-expression AST isolation + 25k-step budget |
 
-Five independent security layers protect host pages: catalog allowlist, static security linting, locked-down Web Worker (`Object.freeze` + shadowed globals), 800ms watchdog with `fallbackMarkdown` degradation, and `sandbox="allow-scripts"` `srcdoc` `<AppBlock>` iframes (`CSP: default-src 'none'`). Full threat model in [`SECURITY.md`](./SECURITY.md).
+Seven independent security layers protect host pages: catalog allowlist, compile-time AST security linting, zero-`eval` `safe-expr` interpreter (**no `'unsafe-eval'` CSP required**), prototype-locked multiplexed Web Worker + 800ms watchdog with high-fidelity `fallbackMarkdown`, user-gesture action gates, `strict-bindings` media URL egress control & password state redaction, and isolated `/iui-sandbox.html` `<AppBlock>` frames. Full threat model in [`SECURITY.md`](./SECURITY.md).
 
 ---
 

@@ -1,4 +1,5 @@
-import type { AppData, UIOp } from "../shared/types.ts";
+import { scanAppBlockSecurity } from "../compiler/compile.ts";
+import type { AppData, UIOp, UrlPolicy } from "../shared/types.ts";
 
 type NodeRec = {
   id: number;
@@ -8,6 +9,9 @@ type NodeRec = {
   mounted?: boolean;
   childrenSlot?: HTMLElement;
   cleanups?: Array<() => void>;
+  modalOpen?: boolean;
+  prevFocus?: HTMLElement | null;
+  modalKeyCleanup?: () => void;
 };
 
 export type CustomComponentContext = {
@@ -47,14 +51,36 @@ export type CustomComponentRenderer =
 export type NativeRendererOptions = {
   /** Register custom components or override built-in ones */
   components?: Record<string, CustomComponentRenderer>;
+  /** Media & link URL egress policy (defaults to `"strict-bindings"` preventing secret exfiltration) */
+  urlPolicy?: UrlPolicy;
+  /**
+   * Optional dedicated sandbox HTML URL for `<AppBlock>` (e.g. `"/iui-sandbox.html"`).
+   * Unlike `srcdoc`, an HTTP sandbox route does not inherit a restrictive parent `script-src 'self'` CSP.
+   */
+  appBlockSandboxUrl?: string;
+  /** Custom synchronous confirmation handler for `<button confirm="...">` */
+  onConfirm?: (message: string) => boolean;
+};
+
+type PendingAppBlock = {
+  iframe: HTMLIFrameElement;
+  html: string;
+  themeVars: Record<string, string>;
+  fallbackTimer: ReturnType<typeof setTimeout> | null;
 };
 
 export class NativeRenderer {
   private nodes = new Map<number, NodeRec>();
   private root: HTMLElement;
   private appData: AppData | null = null;
+  private trustedBindingUrls = new Set<string>();
   private customRenderers: Record<string, CustomComponentRenderer>;
+  private urlPolicy: UrlPolicy;
+  private appBlockSandboxUrl?: string;
+  private onConfirm?: (message: string) => boolean;
+  private showingFallback = false;
   private appBlockFrames = new Map<string, HTMLIFrameElement>();
+  private pendingAppBlocks = new Map<string, PendingAppBlock>();
   private messageHandler: ((event: MessageEvent) => void) | null = null;
 
   onEvent: (fnId: number, args: unknown[]) => void;
@@ -67,13 +93,40 @@ export class NativeRenderer {
     this.root = root;
     this.onEvent = onEvent;
     this.customRenderers = options.components ?? {};
-    if (typeof window !== "undefined") {
+    this.urlPolicy = options.urlPolicy ?? {};
+    this.appBlockSandboxUrl = options.appBlockSandboxUrl ?? resolveDefaultSandboxAssetUrl();
+    this.onConfirm = options.onConfirm;
+
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       this.messageHandler = (event: MessageEvent) => {
-        const data = event.data as { __appBlockId?: string; height?: number } | null;
-        if (!data || typeof data.__appBlockId !== "string" || typeof data.height !== "number") return;
-        const iframe = this.appBlockFrames.get(data.__appBlockId);
-        if (iframe && event.source === iframe.contentWindow) {
-          iframe.style.height = `${Math.max(120, Math.min(720, Math.ceil(data.height)))}px`;
+        const data = event.data as
+          | { __appBlockId?: string; height?: number; __appBlockReady?: string }
+          | null;
+        if (!data || typeof data !== "object") return;
+
+        if (typeof data.__appBlockReady === "string") {
+          const id = data.__appBlockReady;
+          const pending = this.pendingAppBlocks.get(id);
+          if (pending && event.source === pending.iframe.contentWindow) {
+            if (pending.fallbackTimer != null) clearTimeout(pending.fallbackTimer);
+            this.pendingAppBlocks.delete(id);
+            pending.iframe.contentWindow?.postMessage(
+              {
+                __iuiMountAppBlock: id,
+                html: pending.html,
+                themeVars: pending.themeVars,
+              },
+              "*",
+            );
+          }
+          return;
+        }
+
+        if (typeof data.__appBlockId === "string" && typeof data.height === "number") {
+          const iframe = this.appBlockFrames.get(data.__appBlockId);
+          if (iframe && event.source === iframe.contentWindow) {
+            iframe.style.height = `${Math.max(120, Math.min(720, Math.ceil(data.height)))}px`;
+          }
         }
       };
       window.addEventListener("message", this.messageHandler);
@@ -85,14 +138,24 @@ export class NativeRenderer {
       window.removeEventListener("message", this.messageHandler);
       this.messageHandler = null;
     }
+    this.clearPendingAppBlocks();
     this.appBlockFrames.clear();
     this.reset();
   }
 
+  private clearPendingAppBlocks() {
+    for (const p of this.pendingAppBlocks.values()) {
+      if (p.fallbackTimer != null) clearTimeout(p.fallbackTimer);
+    }
+    this.pendingAppBlocks.clear();
+  }
+
   renderFallbackMarkdown(markdown: string) {
     this.unmountAll();
+    this.clearPendingAppBlocks();
     this.appBlockFrames.clear();
     this.root.replaceChildren();
+    this.showingFallback = true;
     const box = document.createElement("div");
     box.className = "dil-fallback";
     box.dataset.testid = "dil-fallback";
@@ -106,20 +169,37 @@ export class NativeRenderer {
     this.root.append(box);
   }
 
+  isShowingFallback(): boolean {
+    return this.showingFallback;
+  }
+
   setAppData(appData: AppData) {
     this.appData = appData;
+    this.trustedBindingUrls.clear();
+    collectUrlStrings(appData.opGenui?.modelDataBindings, this.trustedBindingUrls);
+    collectUrlStrings(appData.opGenui?.componentResults, this.trustedBindingUrls);
+
     for (const rec of this.nodes.values()) {
       if (rec.type === "AsyncImage") this.paintAsyncImage(rec);
+      else if (rec.type === "image") this.paintImage(rec);
+      else if (rec.type === "video") this.paintVideo(rec);
+      else if (rec.type === "audio") this.paintAudio(rec);
       else if (this.customRenderers[rec.type] && rec.mounted) this.paintCustom(rec);
     }
   }
 
   reset() {
     this.unmountAll();
+    this.clearPendingAppBlocks();
+    this.showingFallback = false;
     this.root.replaceChildren();
   }
 
   apply(ops: UIOp[]) {
+    if (ops.length > 0 && this.showingFallback) {
+      this.showingFallback = false;
+      this.root.replaceChildren();
+    }
     const createdCustom: NodeRec[] = [];
     for (const op of ops) {
       if (op.op === "CREATE") {
@@ -136,11 +216,85 @@ export class NativeRenderer {
     this.syncButtons();
   }
 
+  isAllowedUrl(rawUrl: string, kind: "media" | "link"): boolean {
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return false;
+    if (this.urlPolicy.validateUrl) {
+      return this.urlPolicy.validateUrl(trimmed, kind);
+    }
+    // Block script/executable schemes unconditionally
+    if (/^(?:javascript|vbscript|file):/i.test(trimmed)) return false;
+
+    if (kind === "link") {
+      if (trimmed.startsWith("#") || (trimmed.startsWith("/") && !trimmed.startsWith("//"))) {
+        return true;
+      }
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed) && !trimmed.startsWith("//")) {
+        return true;
+      }
+      try {
+        const base = typeof location !== "undefined" && location.href ? location.href : "https://localhost/";
+        const parsed = new URL(trimmed, base);
+        const allowedSchemes = this.urlPolicy.allowedLinkSchemes ?? ["https:", "http:", "mailto:"];
+        return allowedSchemes.includes(parsed.protocol);
+      } catch {
+        return false;
+      }
+    }
+
+    // `kind === "media"`
+    if (/^data:image\/(?:png|jpe?g|gif|webp|avif|svg\+xml)[;,]/i.test(trimmed)) {
+      return true;
+    }
+    if (trimmed.startsWith("blob:")) {
+      return true;
+    }
+    // Relative same-origin asset paths (`/mock/...`, `./img.png`, `assets/x.png`)
+    if (!trimmed.startsWith("//") && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+      return true;
+    }
+    // Verbatim URL from authoritative server bindings or AsyncImage componentResults
+    if (this.trustedBindingUrls.has(trimmed)) {
+      return true;
+    }
+    try {
+      const currentOrigin =
+        typeof location !== "undefined" && location.origin && location.origin !== "null"
+          ? location.origin
+          : null;
+      const parsed = new URL(trimmed, currentOrigin ?? "https://localhost");
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+      if (currentOrigin && parsed.origin === currentOrigin) {
+        return true;
+      }
+      const policy = this.urlPolicy.allowedMediaOrigins ?? "strict-bindings";
+      if (policy === "*") return true;
+      if (Array.isArray(policy)) {
+        return policy.includes(parsed.origin);
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  private confirmAction(message: string): boolean {
+    if (this.onConfirm) return this.onConfirm(message);
+    if (typeof window !== "undefined" && typeof window.confirm === "function") {
+      return window.confirm(message);
+    }
+    return true;
+  }
+
   private syncButtons() {
     for (const rec of this.nodes.values()) {
       if (rec.type !== "button") continue;
-      const btn = rec.el.querySelector("button");
-      if (btn) btn.textContent = textOf(rec.el);
+      const btn = rec.el.querySelector<HTMLButtonElement>(":scope > button");
+      if (btn) {
+        const labelSpan = btn.querySelector<HTMLElement>(".dil-btn-label");
+        if (labelSpan) labelSpan.textContent = textOf(rec.el);
+        else btn.textContent = textOf(rec.el);
+      }
     }
   }
 
@@ -156,12 +310,18 @@ export class NativeRenderer {
       el.hidden = true;
       const dialog = document.createElement("div");
       dialog.className = "dil-modal-dialog";
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      const titleId = `dil-modal-title-${id}`;
+      dialog.setAttribute("aria-labelledby", titleId);
       const head = document.createElement("div");
       head.className = "dil-modal-head";
       const titleEl = document.createElement("strong");
+      titleEl.id = titleId;
       const closeBtn = document.createElement("button");
       closeBtn.type = "button";
       closeBtn.className = "dil-modal-close";
+      closeBtn.setAttribute("aria-label", "关闭弹窗");
       closeBtn.textContent = "×";
       head.append(titleEl, closeBtn);
       const body = document.createElement("div");
@@ -177,10 +337,34 @@ export class NativeRenderer {
       body.className = "dil-card-body";
       el.append(head, body);
     }
+    if (type === "form") {
+      (el as HTMLFormElement).noValidate = false;
+      this.bindFormOnce(el, id);
+    }
     if (type !== "fragment" && type !== "modal") el.classList.add("dil-enter");
     const rec: NodeRec = { id, type, el, props: {} };
     this.nodes.set(id, rec);
     return rec;
+  }
+
+  private bindFormOnce(el: HTMLElement, id: number) {
+    if (typeof el.addEventListener !== "function") return;
+    el.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const rec = this.nodes.get(id);
+      if (!rec || rec.props.disabled) return;
+      const formEl = el as HTMLFormElement;
+      if (typeof formEl.reportValidity === "function" && !formEl.reportValidity()) {
+        return;
+      }
+      // Also validate required `<choices>` custom controls inside the form
+      const invalidChoices = el.querySelector<HTMLElement>('.dil-choices-wrap[data-invalid-required="true"]');
+      if (invalidChoices) {
+        invalidChoices.querySelector<HTMLButtonElement>("button")?.focus();
+        return;
+      }
+      this.emit(rec.props.onSubmit, []);
+    });
   }
 
   private set(id: number, props: Record<string, unknown>) {
@@ -207,7 +391,31 @@ export class NativeRenderer {
     }
     if (!parentEl) return;
     const current = parentEl.children[index];
-    if (current !== rec.el) parentEl.insertBefore(rec.el, current ?? null);
+    if (current !== rec.el) {
+      const active =
+        typeof document !== "undefined" &&
+        document.activeElement &&
+        rec.el.contains(document.activeElement)
+          ? (document.activeElement as HTMLElement)
+          : null;
+      const selStart =
+        active && "selectionStart" in active ? (active as HTMLInputElement).selectionStart : null;
+      const selEnd =
+        active && "selectionEnd" in active ? (active as HTMLInputElement).selectionEnd : null;
+
+      parentEl.insertBefore(rec.el, current ?? null);
+
+      if (active && typeof document !== "undefined" && document.activeElement !== active) {
+        active.focus?.({ preventScroll: true });
+        if (selStart != null && selEnd != null && "setSelectionRange" in active) {
+          try {
+            (active as HTMLInputElement).setSelectionRange(selStart, selEnd);
+          } catch {
+            // ignore input types that don't support selection range
+          }
+        }
+      }
+    }
   }
 
   private remove(id: number) {
@@ -234,6 +442,10 @@ export class NativeRenderer {
   }
 
   private unmountNode(rec: NodeRec) {
+    if (rec.modalKeyCleanup) {
+      rec.modalKeyCleanup();
+      rec.modalKeyCleanup = undefined;
+    }
     const custom = this.customRenderers[rec.type];
     if (custom && typeof custom === "object" && custom.unmount && rec.mounted) {
       try {
@@ -325,6 +537,15 @@ export class NativeRenderer {
       if (props.tone) el.dataset.tone = String(props.tone);
       else delete el.dataset.tone;
     }
+    if (type === "list") {
+      if (props.ordered) el.dataset.ordered = "true";
+      else delete el.dataset.ordered;
+    }
+    if (type === "link") this.paintLink(rec);
+    if (type === "codeblock") this.paintCodeBlock(rec);
+    if (type === "form") {
+      el.classList.toggle("is-disabled", Boolean(props.disabled));
+    }
     if (type === "box") {
       el.classList.toggle("has-border", Boolean(props.border));
       el.style.setProperty("--pad", `${Number(props.padding ?? 0) * 4}px`);
@@ -371,6 +592,79 @@ export class NativeRenderer {
     if (type === "icon") {
       el.textContent = iconGlyph(String(props.name ?? ""));
       el.classList.toggle("is-inline", Boolean(props.inline));
+      el.setAttribute("aria-hidden", "true");
+    }
+  }
+
+  private paintLink(rec: NodeRec) {
+    const a = rec.el as HTMLAnchorElement;
+    const rawHref = String(rec.props.href ?? "");
+    if (this.isAllowedUrl(rawHref, "link")) {
+      a.href = rawHref;
+      if (/^https?:\/\//i.test(rawHref)) {
+        a.target = "_blank";
+        a.rel = "noopener noreferrer";
+      } else {
+        a.removeAttribute("target");
+        a.removeAttribute("rel");
+      }
+    } else {
+      a.removeAttribute("href");
+    }
+    if (rec.props.title) a.title = String(rec.props.title);
+    else a.removeAttribute("title");
+  }
+
+  private paintCodeBlock(rec: NodeRec) {
+    const lang = String(rec.props.lang ?? "").trim();
+    const codeText = String(rec.props.code ?? "");
+    const sig = `${lang}:${codeText}`;
+    if (rec.el.dataset.codeSig === sig) return;
+    rec.el.dataset.codeSig = sig;
+    rec.el.replaceChildren();
+    if (lang) {
+      const head = document.createElement("div");
+      head.className = "dil-codeblock-head";
+      head.textContent = lang;
+      rec.el.append(head);
+    }
+    const codeEl = document.createElement("code");
+    if (lang) codeEl.dataset.lang = lang;
+    codeEl.textContent = codeText;
+    rec.el.append(codeEl);
+  }
+
+  private syncFieldFeedback(
+    containerEl: HTMLElement,
+    controlEl: HTMLElement | null,
+    rec: NodeRec,
+  ) {
+    const errText = rec.props.error ? String(rec.props.error) : "";
+    const helpText = rec.props.helperText ? String(rec.props.helperText) : "";
+    let msgEl = containerEl.querySelector<HTMLElement>(":scope > .dil-field-msg");
+    if (!errText && !helpText) {
+      if (msgEl) msgEl.hidden = true;
+      if (controlEl) {
+        controlEl.removeAttribute("aria-invalid");
+        controlEl.removeAttribute("aria-describedby");
+      }
+      return;
+    }
+    if (!msgEl) {
+      msgEl = document.createElement("span");
+      msgEl.className = "dil-field-msg";
+      msgEl.id = `dil-msg-${rec.id}`;
+      containerEl.append(msgEl);
+    }
+    msgEl.hidden = false;
+    msgEl.dataset.tone = errText ? "error" : "helper";
+    msgEl.textContent = errText || helpText;
+    if (errText) msgEl.setAttribute("role", "alert");
+    else msgEl.removeAttribute("role");
+    if (controlEl) {
+      controlEl.setAttribute("aria-describedby", msgEl.id);
+      if (errText) controlEl.setAttribute("aria-invalid", "true");
+      else controlEl.removeAttribute("aria-invalid");
     }
   }
 
@@ -388,6 +682,7 @@ export class NativeRenderer {
       input.dataset.testid = "dil-slider";
       value = document.createElement("strong");
       input.addEventListener("input", () => {
+        if (input!.disabled) return;
         value!.textContent = input!.value;
         this.emit(rec.props.onChange, [Number(input!.value)]);
       });
@@ -398,8 +693,12 @@ export class NativeRenderer {
     input.min = String(rec.props.min ?? 0);
     input.max = String(rec.props.max ?? 100);
     input.step = String(rec.props.step ?? 1);
-    if (document.activeElement !== input) input.value = String(rec.props.value ?? 0);
+    input.disabled = Boolean(rec.props.disabled);
+    if (typeof document === "undefined" || document.activeElement !== input) {
+      input.value = String(rec.props.value ?? 0);
+    }
     value.textContent = input.value;
+    this.syncFieldFeedback(rec.el, input, rec);
   }
 
   private paintButton(rec: NodeRec) {
@@ -408,17 +707,58 @@ export class NativeRenderer {
       btn = document.createElement("button");
       btn.className = "dil-btn";
       btn.dataset.testid = "dil-button";
+      const spinner = document.createElement("span");
+      spinner.className = "dil-btn-spinner";
+      spinner.hidden = true;
+      spinner.setAttribute("aria-hidden", "true");
+      const labelSpan = document.createElement("span");
+      labelSpan.className = "dil-btn-label";
+      btn.append(spinner, labelSpan);
       rec.el.append(btn);
       btn.addEventListener("click", (event) => {
+        if (btn!.disabled) {
+          event.preventDefault();
+          return;
+        }
+        const confirmMsg = rec.props.confirm ? String(rec.props.confirm) : "";
+        if (confirmMsg && !this.confirmAction(confirmMsg)) {
+          event.preventDefault();
+          return;
+        }
+        const isSubmit = Boolean(rec.props.submit);
+        const enclosingForm = isSubmit ? btn!.closest("form") : null;
+        if (rec.props.onClick) {
+          this.emit(rec.props.onClick, []);
+        }
+        if (isSubmit && enclosingForm) {
+          event.preventDefault();
+          if (typeof enclosingForm.requestSubmit === "function") {
+            enclosingForm.requestSubmit();
+          } else {
+            enclosingForm.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+          }
+          return;
+        }
         event.preventDefault();
-        this.emit(rec.props.onClick, []);
       });
     }
+    const isLoading = Boolean(rec.props.loading);
+    const isDisabled = Boolean(rec.props.disabled) || isLoading;
     btn.type = rec.props.submit ? "submit" : "button";
+    btn.disabled = isDisabled;
     btn.dataset.tone = String(rec.props.tone ?? "default");
+    btn.dataset.loading = isLoading ? "true" : "false";
+    const spinner = btn.querySelector<HTMLElement>(".dil-btn-spinner");
+    if (spinner) spinner.hidden = !isLoading;
+    if (isLoading) btn.setAttribute("aria-busy", "true");
+    else btn.removeAttribute("aria-busy");
+    if (rec.props.ariaLabel) btn.setAttribute("aria-label", String(rec.props.ariaLabel));
+    else btn.removeAttribute("aria-label");
+
     rec.el.classList.toggle("is-block", Boolean(rec.props.block));
     queueMicrotask(() => {
-      btn!.textContent = textOf(rec.el);
+      const labelSpan = btn!.querySelector<HTMLElement>(".dil-btn-label");
+      if (labelSpan) labelSpan.textContent = textOf(rec.el);
     });
   }
 
@@ -431,13 +771,27 @@ export class NativeRenderer {
       label.className = rec.type === "switch" ? "dil-toggle is-switch" : "dil-toggle";
       input = document.createElement("input");
       input.type = "checkbox";
+      if (rec.type === "switch") input.setAttribute("role", "switch");
       span = document.createElement("span");
-      input.addEventListener("change", () => this.emit(rec.props.onChange, [input!.checked]));
+      input.addEventListener("change", () => {
+        if (input!.disabled) return;
+        if (rec.type === "switch") {
+          input!.setAttribute("aria-checked", input!.checked ? "true" : "false");
+        }
+        this.emit(rec.props.onChange, [input!.checked]);
+      });
       label.append(input, span);
       rec.el.append(label);
     }
-    input.checked = Boolean(rec.props.checked);
+    const checked = Boolean(rec.props.checked);
+    input.checked = checked;
+    input.disabled = Boolean(rec.props.disabled);
+    input.required = Boolean(rec.props.required);
+    if (rec.type === "switch") {
+      input.setAttribute("aria-checked", checked ? "true" : "false");
+    }
     span.textContent = String(rec.props.label ?? "");
+    this.syncFieldFeedback(rec.el, input, rec);
   }
 
   private paintCard(rec: NodeRec) {
@@ -491,25 +845,54 @@ export class NativeRenderer {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "dil-tab";
+        btn.setAttribute("role", "tab");
         btn.dataset.tabId = item.id;
         btn.textContent = item.label;
         btn.addEventListener("click", () => this.emit(rec.props.onChange, [item.id]));
         bar.append(btn);
       }
+      // WAI-ARIA Left/Right/Home/End keyboard navigation across tabs
+      bar.addEventListener("keydown", (ev) => {
+        const tabs = Array.from(bar!.querySelectorAll<HTMLButtonElement>(".dil-tab"));
+        if (!tabs.length) return;
+        const idx = tabs.indexOf(ev.target as HTMLButtonElement);
+        if (idx < 0) return;
+        let nextIdx = -1;
+        if (ev.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+        else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+        else if (ev.key === "Home") nextIdx = 0;
+        else if (ev.key === "End") nextIdx = tabs.length - 1;
+        if (nextIdx >= 0) {
+          ev.preventDefault();
+          const target = tabs[nextIdx];
+          target.focus();
+          if (target.dataset.tabId) this.emit(rec.props.onChange, [target.dataset.tabId]);
+        }
+      });
       rec.el.append(bar);
     }
+    if (rec.props.ariaLabel) bar.setAttribute("aria-label", String(rec.props.ariaLabel));
     bar.querySelectorAll<HTMLButtonElement>(".dil-tab").forEach((btn) => {
       const isActive = btn.dataset.tabId === active;
       btn.dataset.active = isActive ? "true" : "false";
       btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      btn.tabIndex = isActive ? 0 : -1;
     });
   }
 
   private paintModal(rec: NodeRec) {
     const open = Boolean(rec.props.open);
+    const wasOpen = Boolean(rec.modalOpen);
+    rec.modalOpen = open;
     rec.el.hidden = !open;
+
+    const dialog = rec.el.querySelector<HTMLElement>(".dil-modal-dialog");
     const titleEl = rec.el.querySelector<HTMLElement>(".dil-modal-head strong");
     if (titleEl) titleEl.textContent = String(rec.props.title ?? "详情");
+    if (dialog && rec.props.ariaLabel) {
+      dialog.setAttribute("aria-label", String(rec.props.ariaLabel));
+    }
+
     if (!rec.el.dataset.boundModal) {
       rec.el.dataset.boundModal = "1";
       rec.el.addEventListener("click", (event) => {
@@ -517,6 +900,46 @@ export class NativeRenderer {
       });
       const closeBtn = rec.el.querySelector<HTMLButtonElement>(".dil-modal-close");
       closeBtn?.addEventListener("click", () => this.emit(rec.props.onClose, []));
+    }
+
+    if (open && !wasOpen && typeof document !== "undefined") {
+      rec.prevFocus = document.activeElement as HTMLElement | null;
+      const onKeyDown = (ev: KeyboardEvent) => {
+        if (!rec.modalOpen) return;
+        if (ev.key === "Escape") {
+          ev.preventDefault();
+          this.emit(rec.props.onClose, []);
+          return;
+        }
+        if (ev.key === "Tab" && dialog) {
+          const focusables = Array.from(
+            dialog.querySelectorAll<HTMLElement>(
+              'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
+            ),
+          );
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          if (ev.shiftKey && document.activeElement === first) {
+            ev.preventDefault();
+            last.focus();
+          } else if (!ev.shiftKey && document.activeElement === last) {
+            ev.preventDefault();
+            first.focus();
+          }
+        }
+      };
+      document.addEventListener("keydown", onKeyDown);
+      rec.modalKeyCleanup = () => document.removeEventListener("keydown", onKeyDown);
+      queueMicrotask(() => {
+        const closeBtn = rec.el.querySelector<HTMLButtonElement>(".dil-modal-close");
+        closeBtn?.focus?.();
+      });
+    } else if (!open && wasOpen) {
+      rec.modalKeyCleanup?.();
+      rec.modalKeyCleanup = undefined;
+      rec.prevFocus?.focus?.();
+      rec.prevFocus = null;
     }
   }
 
@@ -540,7 +963,14 @@ export class NativeRenderer {
       control.className = isTextarea ? "dil-input dil-textarea" : "dil-input";
       if (isTextarea) (control as HTMLTextAreaElement).rows = 3;
       control.addEventListener("input", () => {
-        const val = kind === "number" ? Number(control!.value) : control!.value;
+        if (control!.disabled) return;
+        const activeType = String(rec.props.type ?? "text");
+        const val =
+          activeType === "number"
+            ? control!.value === ""
+              ? ""
+              : Number(control!.value)
+            : control!.value;
         this.emit(rec.props.onChange, [val]);
       });
       field.append(labelEl, control);
@@ -548,11 +978,28 @@ export class NativeRenderer {
     }
     const labelEl = field!.querySelector<HTMLElement>(".dil-field-label")!;
     const labelText = rec.props.label ? String(rec.props.label) : "";
-    labelEl.textContent = labelText;
+    const reqSuffix = rec.props.required && labelText ? " *" : "";
+    labelEl.textContent = `${labelText}${reqSuffix}`;
     labelEl.hidden = !labelText;
     if (!isTextarea) (control as HTMLInputElement).type = kind;
-    if (document.activeElement !== control) control!.value = String(rec.props.value ?? "");
+    control!.disabled = Boolean(rec.props.disabled);
+    control!.required = Boolean(rec.props.required);
+    if (rec.props.minLength != null) control!.minLength = Number(rec.props.minLength);
+    if (rec.props.maxLength != null) control!.maxLength = Number(rec.props.maxLength);
+    if (!isTextarea) {
+      const inp = control as HTMLInputElement;
+      if (rec.props.pattern) inp.pattern = String(rec.props.pattern);
+      else inp.removeAttribute("pattern");
+      if (rec.props.min != null) inp.min = String(rec.props.min);
+      else inp.removeAttribute("min");
+      if (rec.props.max != null) inp.max = String(rec.props.max);
+      else inp.removeAttribute("max");
+    }
+    if (typeof document === "undefined" || document.activeElement !== control) {
+      control!.value = String(rec.props.value ?? "");
+    }
     control!.placeholder = String(rec.props.placeholder ?? "");
+    this.syncFieldFeedback(field!, control!, rec);
   }
 
   private paintDateTime(rec: NodeRec) {
@@ -566,23 +1013,32 @@ export class NativeRenderer {
       labelEl.className = "dil-field-label";
       input = document.createElement("input");
       input.className = "dil-input dil-datetime-input";
-      input.addEventListener("change", () => this.emit(rec.props.onChange, [input!.value]));
+      input.addEventListener("change", () => {
+        if (input!.disabled) return;
+        this.emit(rec.props.onChange, [input!.value]);
+      });
       field.append(labelEl, input);
       rec.el.append(field);
     }
     const mode = String(rec.props.mode ?? "date");
     input.type = mode === "datetime" ? "datetime-local" : mode === "time" ? "time" : "date";
+    input.disabled = Boolean(rec.props.disabled);
+    input.required = Boolean(rec.props.required);
     const labelEl = field.querySelector<HTMLElement>(".dil-field-label")!;
     const labelText = rec.props.label ? String(rec.props.label) : "";
-    labelEl.textContent = labelText;
+    labelEl.textContent = labelText + (rec.props.required && labelText ? " *" : "");
     labelEl.hidden = !labelText;
     if (rec.props.min) input.min = String(rec.props.min);
     if (rec.props.max) input.max = String(rec.props.max);
-    if (document.activeElement !== input) input.value = String(rec.props.value ?? "");
+    if (typeof document === "undefined" || document.activeElement !== input) {
+      input.value = String(rec.props.value ?? "");
+    }
+    this.syncFieldFeedback(field, input, rec);
   }
 
   private paintChoices(rec: NodeRec) {
     const multiple = Boolean(rec.props.multiple);
+    const disabled = Boolean(rec.props.disabled);
     const rawOptions = Array.isArray(rec.props.options) ? rec.props.options : [];
     const options = rawOptions.map((item) => {
       if (item && typeof item === "object" && "value" in (item as Record<string, unknown>)) {
@@ -593,8 +1049,10 @@ export class NativeRenderer {
     });
     const selectedSet = new Set(
       multiple
-        ? (Array.isArray(rec.props.value) ? rec.props.value.map(String) : [])
-        : rec.props.value != null
+        ? Array.isArray(rec.props.value)
+          ? rec.props.value.map(String)
+          : []
+        : rec.props.value != null && String(rec.props.value) !== ""
           ? [String(rec.props.value)]
           : [],
     );
@@ -607,15 +1065,20 @@ export class NativeRenderer {
       wrap.dataset.choiceSig = sig;
       const labelEl = document.createElement("div");
       labelEl.className = "dil-field-label";
+      labelEl.id = `dil-choices-lbl-${rec.id}`;
       const list = document.createElement("div");
       list.className = "dil-choices-list";
+      list.setAttribute("role", multiple ? "group" : "radiogroup");
+      list.setAttribute("aria-labelledby", labelEl.id);
       for (const opt of options) {
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "dil-choice-chip";
+        btn.setAttribute("role", multiple ? "checkbox" : "radio");
         btn.dataset.value = opt.value;
         btn.textContent = opt.label;
         btn.addEventListener("click", () => {
+          if (btn.disabled) return;
           if (Boolean(rec.props.multiple)) {
             const cur = Array.isArray(rec.props.value) ? rec.props.value.map(String) : [];
             const next = cur.includes(opt.value)
@@ -633,18 +1096,26 @@ export class NativeRenderer {
     }
     const labelEl = wrap.querySelector<HTMLElement>(".dil-field-label")!;
     const labelText = rec.props.label ? String(rec.props.label) : "";
-    labelEl.textContent = labelText;
+    labelEl.textContent = labelText + (rec.props.required && labelText ? " *" : "");
     labelEl.hidden = !labelText;
+    wrap.dataset.invalidRequired =
+      rec.props.required && selectedSet.size === 0 ? "true" : "false";
     wrap.querySelectorAll<HTMLButtonElement>(".dil-choice-chip").forEach((btn) => {
-      btn.dataset.selected = selectedSet.has(btn.dataset.value ?? "") ? "true" : "false";
+      const isSelected = selectedSet.has(btn.dataset.value ?? "");
+      btn.disabled = disabled;
+      btn.dataset.selected = isSelected ? "true" : "false";
+      btn.setAttribute("aria-checked", isSelected ? "true" : "false");
     });
+    this.syncFieldFeedback(wrap, wrap.querySelector<HTMLElement>(".dil-choices-list"), rec);
   }
 
   private paintVideo(rec: NodeRec) {
-    const src = String(rec.props.src ?? "");
-    const poster = String(rec.props.poster ?? "");
+    const rawSrc = String(rec.props.src ?? "");
+    const src = rawSrc && this.isAllowedUrl(rawSrc, "media") ? rawSrc : "";
+    const rawPoster = String(rec.props.poster ?? "");
+    const poster = rawPoster && this.isAllowedUrl(rawPoster, "media") ? rawPoster : "";
     const caption = String(rec.props.caption ?? "");
-    const sig = `${src}|${poster}|${caption}`;
+    const sig = `${src}|${poster}|${caption}|${Boolean(rawSrc && !src)}`;
     if (rec.el.dataset.videoSig === sig) return;
     rec.el.dataset.videoSig = sig;
     rec.el.replaceChildren();
@@ -661,7 +1132,7 @@ export class NativeRenderer {
     } else {
       const ph = document.createElement("div");
       ph.className = "dil-video-empty";
-      ph.textContent = caption || "视频内容占位";
+      ph.textContent = rawSrc && !src ? "外部视频已按 URL 安全策略拦截" : caption || "视频内容占位";
       wrap.append(ph);
     }
     if (caption) {
@@ -674,7 +1145,8 @@ export class NativeRenderer {
   }
 
   private paintAudio(rec: NodeRec) {
-    const src = String(rec.props.src ?? "");
+    const rawSrc = String(rec.props.src ?? "");
+    const src = rawSrc && this.isAllowedUrl(rawSrc, "media") ? rawSrc : "";
     const title = String(rec.props.title ?? "音频导览");
     const subtitle = String(rec.props.subtitle ?? "");
     const sig = `${src}|${title}|${subtitle}`;
@@ -717,7 +1189,7 @@ export class NativeRenderer {
       link.rel = "noopener noreferrer";
       rec.el.append(link);
     }
-    link.href = url && /^https?:\/\//i.test(url) ? url : "#";
+    link.href = url && /^https?:\/\//i.test(url) && this.isAllowedUrl(url, "link") ? url : "#";
     link.textContent = domain ? `${domain} · ${title}` : title;
   }
 
@@ -733,13 +1205,18 @@ export class NativeRenderer {
       select = document.createElement("select");
       select.className = "dil-select";
       select.dataset.testid = "dil-select";
-      select.addEventListener("change", () => this.emit(rec.props.onChange, [select!.value]));
+      select.addEventListener("change", () => {
+        if (select!.disabled) return;
+        this.emit(rec.props.onChange, [select!.value]);
+      });
       field.append(labelEl, select);
       rec.el.append(field);
     }
+    select.disabled = Boolean(rec.props.disabled);
+    select.required = Boolean(rec.props.required);
     const labelEl = field.querySelector<HTMLElement>(".dil-field-label")!;
     const labelText = rec.props.label ? String(rec.props.label) : "";
-    labelEl.textContent = labelText;
+    labelEl.textContent = labelText + (rec.props.required && labelText ? " *" : "");
     labelEl.hidden = !labelText;
     const rawOptions = Array.isArray(rec.props.options) ? rec.props.options : [];
     const normalized = rawOptions.map((item) => {
@@ -762,6 +1239,7 @@ export class NativeRenderer {
     }
     const nextVal = String(rec.props.value ?? normalized[0]?.value ?? "");
     if (select.value !== nextVal) select.value = nextVal;
+    this.syncFieldFeedback(field, select, rec);
   }
 
   private paintTable(rec: NodeRec) {
@@ -782,6 +1260,7 @@ export class NativeRenderer {
       const tr = document.createElement("tr");
       for (const col of columns) {
         const th = document.createElement("th");
+        th.scope = "col";
         th.textContent = col;
         tr.append(th);
       }
@@ -804,15 +1283,28 @@ export class NativeRenderer {
   }
 
   private paintImage(rec: NodeRec) {
+    const nextSrc = String(rec.props.src ?? "");
+    const alt = String(rec.props.alt ?? "");
+    if (!nextSrc || !this.isAllowedUrl(nextSrc, "media")) {
+      let ph = rec.el.querySelector<HTMLElement>(".dil-media-blocked");
+      if (!ph) {
+        rec.el.replaceChildren();
+        ph = document.createElement("div");
+        ph.className = "dil-media-blocked";
+        rec.el.append(ph);
+      }
+      ph.textContent = alt || (nextSrc ? "外部图片已按安全策略拦截" : "图片占位");
+      return;
+    }
     let img = rec.el.querySelector<HTMLImageElement>("img");
     if (!img) {
       rec.el.replaceChildren();
       img = document.createElement("img");
+      img.referrerPolicy = "no-referrer";
       rec.el.append(img);
     }
-    const nextSrc = String(rec.props.src ?? "");
     if (img.getAttribute("src") !== nextSrc) img.src = nextSrc;
-    img.alt = String(rec.props.alt ?? "");
+    img.alt = alt;
     applyMediaSizing(img, rec.props.aspectRatio, rec.props.maxWidth);
   }
 
@@ -841,7 +1333,11 @@ export class NativeRenderer {
       if (!row) {
         row = document.createElement("div");
         row.className = "dil-chart-row";
-        row.append(document.createElement("span"), document.createElement("i"), document.createElement("b"));
+        row.append(
+          document.createElement("span"),
+          document.createElement("i"),
+          document.createElement("b"),
+        );
         chart!.append(row);
       }
       const name = row.querySelector("span")!;
@@ -876,8 +1372,13 @@ export class NativeRenderer {
       bar = document.createElement("i");
       rec.el.append(bar);
     }
-    const max = Number(rec.props.max ?? 100);
+    const max = Math.max(1, Number(rec.props.max ?? 100));
     const value = Number(rec.props.value ?? 0);
+    rec.el.setAttribute("role", "progressbar");
+    rec.el.setAttribute("aria-valuemin", "0");
+    rec.el.setAttribute("aria-valuemax", String(max));
+    rec.el.setAttribute("aria-valuenow", String(value));
+    if (rec.props.label) rec.el.setAttribute("aria-label", String(rec.props.label));
     bar.style.width = `${Math.max(0, Math.min(100, (value / max) * 100))}%`;
   }
 
@@ -895,8 +1396,11 @@ export class NativeRenderer {
     }
     if (rec.props.maxWidth) frame.style.maxWidth = String(rec.props.maxWidth);
     else frame.style.removeProperty("max-width");
-    if (rec.props.aspectRatio) frame.style.aspectRatio = normalizeAspect(String(rec.props.aspectRatio));
-    else frame.style.removeProperty("aspect-ratio");
+    if (rec.props.aspectRatio) {
+      frame.style.aspectRatio = normalizeAspect(String(rec.props.aspectRatio));
+    } else {
+      frame.style.removeProperty("aspect-ratio");
+    }
 
     if (!result || result.state?.is_loading) {
       if (frame.dataset.state !== "loading") {
@@ -910,13 +1414,14 @@ export class NativeRenderer {
     }
 
     const img = result.state?.images?.[0];
-    if (img) {
+    if (img && this.isAllowedUrl(img.content_url, "media")) {
       if (frame.dataset.loadedUrl === img.content_url) return;
       frame.dataset.state = "loaded";
       frame.dataset.loadedUrl = img.content_url;
       frame.classList.remove("is-loading");
       frame.replaceChildren();
       const image = document.createElement("img");
+      image.referrerPolicy = "no-referrer";
       image.src = img.content_url;
       image.alt = img.alt ?? String(rec.props.query ?? "");
       applyMediaSizing(image, rec.props.aspectRatio, undefined);
@@ -933,9 +1438,9 @@ export class NativeRenderer {
   private paintAppBlock(rec: NodeRec) {
     const title = String(rec.props.title ?? "交互组件");
     const status = String(rec.props.status ?? "ready");
-    const html = String(rec.props.html ?? "");
+    const rawHtml = String(rec.props.html ?? "");
     const height = Number(rec.props.height ?? 260);
-    const sig = `${status}:${title}:${html}`;
+    const sig = `${status}:${title}:${rawHtml}`;
     if (rec.el.dataset.appBlockSig === sig) return;
     rec.el.dataset.appBlockSig = sig;
     rec.el.replaceChildren();
@@ -951,7 +1456,7 @@ export class NativeRenderer {
     head.append(titleEl, tag);
     card.append(head);
 
-    if (status === "streaming" || !html) {
+    if (status === "streaming" || !rawHtml) {
       const loading = document.createElement("div");
       loading.className = "dil-appblock-loading";
       loading.textContent = "正在流式接收自包含交互代码，标签闭合后将在隔离 iframe 中启动...";
@@ -960,15 +1465,52 @@ export class NativeRenderer {
       return;
     }
 
+    // Block navigation & network egress inside AppBlock (`location.href=...`, `window.open`, `fetch`, etc.)
+    const securityViolation = scanAppBlockSecurity(rawHtml);
+    if (securityViolation) {
+      const blocked = document.createElement("div");
+      blocked.className = "dil-appblock-loading";
+      blocked.textContent = `AppBlock 安全策略已拦截外联/跳转脚本（${securityViolation}）`;
+      card.append(blocked);
+      rec.el.append(card);
+      return;
+    }
+
+    const safeHtml = sanitizeAppBlockMarkup(rawHtml);
+    const themeVars = readHostVizTokens(this.root);
     const blockId = `ab_${rec.id}_${Math.random().toString(36).slice(2, 8)}`;
+
     const iframe = document.createElement("iframe");
     iframe.className = "dil-appblock-frame";
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.setAttribute("referrerpolicy", "no-referrer");
     iframe.style.height = `${Math.max(120, Math.min(720, height))}px`;
     iframe.title = title;
-    iframe.srcdoc = buildAppBlockSrcdoc(blockId, html);
     this.appBlockFrames.set(blockId, iframe);
+
+    // Prefer HTTP sandbox route (`appblock-sandbox.html` / `/iui-sandbox.html`) so `<AppBlock>` works
+    // even when the parent page enforces strict `script-src 'self'` (which `srcdoc` would inherit!).
+    // Automatically falls back to `srcdoc` within 350ms if the host app doesn't serve the sandbox asset.
+    const sandboxBase = this.appBlockSandboxUrl;
+    if (sandboxBase && /^https?:\/\/|^\//i.test(sandboxBase)) {
+      const sep = sandboxBase.includes("?") ? "&" : "?";
+      const fallbackTimer = setTimeout(() => {
+        if (!this.pendingAppBlocks.has(blockId)) return;
+        this.pendingAppBlocks.delete(blockId);
+        iframe.removeAttribute("src");
+        iframe.srcdoc = buildAppBlockSrcdoc(blockId, safeHtml, themeVars);
+      }, 350);
+      this.pendingAppBlocks.set(blockId, {
+        iframe,
+        html: safeHtml,
+        themeVars,
+        fallbackTimer,
+      });
+      iframe.src = `${sandboxBase}${sep}id=${encodeURIComponent(blockId)}`;
+    } else {
+      iframe.srcdoc = buildAppBlockSrcdoc(blockId, safeHtml, themeVars);
+    }
+
     card.append(iframe);
     rec.el.append(card);
   }
@@ -980,11 +1522,86 @@ export class NativeRenderer {
   }
 }
 
+function resolveDefaultSandboxAssetUrl(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const assetUrl = new URL("./appblock-sandbox.html", import.meta.url);
+    if (assetUrl.protocol === "http:" || assetUrl.protocol === "https:") {
+      // Only use if same-origin so `frame-src 'self'` always allows it
+      if (!location.origin || location.origin === "null" || assetUrl.origin === location.origin) {
+        return assetUrl.href;
+      }
+    }
+  } catch {
+    // fall back to `/iui-sandbox.html` or `srcdoc`
+  }
+  return "/iui-sandbox.html";
+}
+
+function collectUrlStrings(val: unknown, out: Set<string>, depth = 0) {
+  if (depth > 8 || val == null) return;
+  if (typeof val === "string") {
+    const s = val.trim();
+    if (/^(?:https?:\/\/|\/|data:image\/)/i.test(s)) out.add(s);
+    return;
+  }
+  if (Array.isArray(val)) {
+    for (const item of val) collectUrlStrings(item, out, depth + 1);
+    return;
+  }
+  if (typeof val === "object") {
+    for (const v of Object.values(val as Record<string, unknown>)) {
+      collectUrlStrings(v, out, depth + 1);
+    }
+  }
+}
+
+function sanitizeAppBlockMarkup(rawHtml: string): string {
+  return rawHtml
+    .replace(/<\s*base\b[^>]*>/gi, "")
+    .replace(/<\s*meta\b[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, "")
+    .replace(/\b(?:src|href|action)\s*=\s*["']\s*(?:https?:|\/\/|javascript:)[^"']*["']/gi, 'data-blocked-url=""');
+}
+
+function readHostVizTokens(root: HTMLElement): Record<string, string> {
+  const defaults: Record<string, string> = {
+    "--viz-bg": "#ffffff",
+    "--viz-panel": "#f8fafc",
+    "--viz-text": "#0f172a",
+    "--viz-muted": "#64748b",
+    "--viz-border": "rgba(15, 23, 42, 0.12)",
+    "--viz-accent": "#2563eb",
+    "--viz-accent-soft": "#eff6ff",
+  };
+  if (typeof window === "undefined" || typeof window.getComputedStyle !== "function") {
+    return defaults;
+  }
+  try {
+    const cs = window.getComputedStyle(root);
+    const pick = (varName: string, fallback: string) => cs.getPropertyValue(varName).trim() || fallback;
+    return {
+      "--viz-bg": pick("--iui-surface", defaults["--viz-bg"]),
+      "--viz-panel": pick("--iui-surface-soft", defaults["--viz-panel"]),
+      "--viz-text": pick("--iui-ink", defaults["--viz-text"]),
+      "--viz-muted": pick("--iui-muted", defaults["--viz-muted"]),
+      "--viz-border": pick("--iui-border", defaults["--viz-border"]),
+      "--viz-accent": pick("--iui-accent", defaults["--viz-accent"]),
+      "--viz-accent-soft": pick("--iui-accent-soft", defaults["--viz-accent-soft"]),
+    };
+  } catch {
+    return defaults;
+  }
+}
+
 function tagFor(type: string): string {
   if (type === "title") return "h3";
   if (type === "button") return "div";
+  if (type === "form") return "form";
   if (type === "list") return "ul";
   if (type === "item") return "li";
+  if (type === "link") return "a";
+  if (type === "codeblock") return "pre";
+  if (type === "blockquote") return "blockquote";
   return "div";
 }
 
@@ -1037,22 +1654,23 @@ function applyMediaSizing(img: HTMLImageElement, aspectRatio: unknown, maxWidth:
   else img.style.removeProperty("max-width");
 }
 
-function buildAppBlockSrcdoc(blockId: string, rawHtml: string): string {
+function buildAppBlockSrcdoc(
+  blockId: string,
+  rawHtml: string,
+  themeVars: Record<string, string>,
+): string {
+  const varsCss = Object.entries(themeVars)
+    .map(([k, v]) => `    ${k}: ${v};`)
+    .join("\n");
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none';" />
 <style>
   :root {
-    --viz-bg: #ffffff;
-    --viz-panel: #f8fafc;
-    --viz-text: #0f172a;
-    --viz-muted: #64748b;
-    --viz-border: rgba(15, 23, 42, 0.12);
-    --viz-accent: #2563eb;
-    --viz-accent-soft: #eff6ff;
+${varsCss}
   }
   * { box-sizing: border-box; }
   html, body {
@@ -1069,7 +1687,7 @@ function buildAppBlockSrcdoc(blockId: string, rawHtml: string): string {
     cursor: pointer;
     border-radius: 10px;
     border: 1px solid var(--viz-border);
-    background: #fff;
+    background: var(--viz-bg);
     color: var(--viz-text);
     padding: 6px 14px;
   }
@@ -1084,6 +1702,12 @@ function buildAppBlockSrcdoc(blockId: string, rawHtml: string): string {
 ${rawHtml}
 <script>
 (function(){
+  try { window.open = function(){ return null; }; } catch (e) {}
+  document.addEventListener("click", function(ev){
+    var a = ev.target && ev.target.closest ? ev.target.closest("a[href]") : null;
+    if (a) ev.preventDefault();
+  }, true);
+  document.addEventListener("submit", function(ev){ ev.preventDefault(); }, true);
   var id = ${JSON.stringify(blockId)};
   function report(){
     try {
