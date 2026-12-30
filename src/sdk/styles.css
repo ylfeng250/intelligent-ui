@@ -6,8 +6,7 @@
  * built-in accent presets `[data-iui-accent="emerald" | "violet" | "amber" | "rose"]`.
  * ========================================================================== */
 
-:root,
-.dil-root {
+:root {
   --iui-font-sans: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
   --iui-font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
 
@@ -96,8 +95,7 @@
 }
 
 /* Built-in Dark Theme */
-[data-iui-theme="dark"],
-[data-iui-theme="dark"] .dil-root {
+[data-iui-theme="dark"] {
   color-scheme: dark;
   --iui-surface: #131720;
   --iui-surface-soft: #1a202c;
@@ -331,9 +329,10 @@
 .dil-card[data-bg="warm"] { background: var(--iui-warm-soft); border-color: var(--iui-warm-border); }
 .dil-card-head {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: baseline;
-  gap: 10px;
+  gap: 6px 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--iui-divider);
 }
