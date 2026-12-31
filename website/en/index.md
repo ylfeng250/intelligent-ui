@@ -49,4 +49,21 @@ features:
 npm install kinetui
 ```
 
+## Live Screenshots
+
+<div class="showcase-grid">
+  <div class="showcase-card">
+    <img src="/images/desktop-preview.png" alt="KinetUI Light Theme Desktop Playground" />
+    <div class="showcase-caption">Default Light Theme: Flagship headphone SKU card, live state snapshots, and MDX inspector</div>
+  </div>
+  <div class="showcase-card">
+    <img src="/images/mobile-preview.png" alt="KinetUI Dark Theme Mobile View" />
+    <div class="showcase-caption">Dark Mode & Mobile Responsive Layout: Custom business components seamlessly mixed with built-in primitives</div>
+  </div>
+  <div class="showcase-card wide">
+    <img src="/images/workers-playground.png" alt="Cloudflare Workers Live AI Playground" />
+    <div class="showcase-caption">Cloudflare Workers Live AI Playground (zero-key free Qwen via Workers AI, thinking toggle, and BYOK support)</div>
+  </div>
+</div>
+
 Explore the **[Getting Started Guide](/en/guide/getting-started)**, try the **[Live Cloudflare Workers Playground](https://kinetui.yelao.workers.dev)** (free zero-key Qwen mode + BYOK), or read the **[Protocol v1.1 Specification](/en/protocol/spec)**.

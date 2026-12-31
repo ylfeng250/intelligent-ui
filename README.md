@@ -48,8 +48,8 @@ A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <img src="./docs/images/workers-playground.png" alt="Cloudflare Workers BYOK OpenAI-Compatible Playground" />
-      <br /><sub>Next.js + Cloudflare Workers Live AI Playground (BYOK OpenAI-compatible API)</sub>
+      <img src="./docs/images/workers-playground.png" alt="Cloudflare Workers Live AI Playground" />
+      <br /><sub>Next.js + Cloudflare Workers Live AI Playground (Free Zero-Key Qwen via Workers AI + BYOK OpenAI-Compatible API)</sub>
     </td>
   </tr>
 </table>

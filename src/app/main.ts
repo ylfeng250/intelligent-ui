@@ -25,14 +25,14 @@ app.innerHTML = `
   <div class="shell">
     <div class="mobile-bar">
       <button type="button" id="open-scenes" data-testid="open-scenes">场景</button>
-      <strong>Intelligent UI</strong>
+      <strong>KinetUI</strong>
       <button type="button" id="open-inspect" data-testid="open-inspect">检查</button>
     </div>
     <div id="backdrop" class="backdrop" hidden></div>
     <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-row">
-          <strong>Intelligent UI</strong>
+          <strong>KinetUI</strong>
           <button type="button" id="theme-toggle" class="theme-toggle" title="切换浅色/深色主题">深色</button>
         </div>
         <span>Interactive MDX Engine</span>

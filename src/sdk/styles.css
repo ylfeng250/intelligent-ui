@@ -206,6 +206,8 @@
 .dil-caption > .dil-text,
 .dil-bold > .dil-text,
 .dil-italic > .dil-text,
+.dil-code > .dil-text,
+.dil-link > .dil-text,
 .dil-item > .dil-text,
 .dil-badge > .dil-text,
 .dil-text > .dil-text,

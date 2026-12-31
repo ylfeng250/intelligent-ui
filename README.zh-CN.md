@@ -48,8 +48,8 @@ A2UI 严格超集组件目录（18/18 原语 + 18 项扩展）· Standard Schema
   </tr>
   <tr>
     <td colspan="2" align="center">
-      <img src="./docs/images/workers-playground.png" alt="Cloudflare Workers BYOK 真模型在线工作台" />
-      <br /><sub>Next.js + Cloudflare Workers 真模型工作台（支持任意 OpenAI 兼容接口）</sub>
+      <img src="./docs/images/workers-playground.png" alt="Cloudflare Workers 真模型在线工作台" />
+      <br /><sub>Next.js + Cloudflare Workers 真模型工作台（免 Key 直连 Workers AI Qwen 免费体验 + 支持 DeepSeek / OpenAI 等 BYOK）</sub>
     </td>
   </tr>
 </table>
