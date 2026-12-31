@@ -220,7 +220,13 @@ export function ChatWorkbench() {
   const [hydratedConfig, setHydratedConfig] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const chatScrollRef = useRef<HTMLElement | null>(null);
+  const chatThreadRef = useRef<HTMLDivElement | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const autoFollowRef = useRef(true);
+  const scrollRafRef = useRef<number | null>(null);
+  const isStreamingRef = useRef(false);
+  isStreamingRef.current = isStreaming;
   const snapshotsRef = useRef(stateSnapshots);
   snapshotsRef.current = stateSnapshots;
 
@@ -264,9 +270,50 @@ export function ChatWorkbench() {
     window.setTimeout(() => setToast((cur) => (cur === msg ? null : cur)), 2400);
   }, []);
 
+  const scheduleScrollToBottom = useCallback((behavior: ScrollBehavior = "auto") => {
+    if (!autoFollowRef.current) return;
+    if (scrollRafRef.current != null) {
+      cancelAnimationFrame(scrollRafRef.current);
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      const el = chatScrollRef.current;
+      if (!el || !autoFollowRef.current) return;
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    });
+  }, []);
+
+  const handleChatScroll = useCallback(() => {
+    const el = chatScrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    autoFollowRef.current = distanceFromBottom <= 96;
+  }, []);
+
   useEffect(() => {
-    scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [turns.length, isStreaming]);
+    return () => {
+      if (scrollRafRef.current != null) cancelAnimationFrame(scrollRafRef.current);
+    };
+  }, []);
+
+  // Scroll when new turns are added or streaming updates arrive
+  useEffect(() => {
+    if (turns.length === 0) return;
+    scheduleScrollToBottom(isStreaming ? "auto" : "smooth");
+  }, [turns, isStreaming, scheduleScrollToBottom]);
+
+  // Continuously follow DOM height growth during streaming (Worker UIOps, thinking, tools, images)
+  useEffect(() => {
+    const threadEl = chatThreadRef.current;
+    if (!threadEl || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (isStreamingRef.current && autoFollowRef.current) {
+        scheduleScrollToBottom("auto");
+      }
+    });
+    observer.observe(threadEl);
+    return () => observer.disconnect();
+  }, [turns.length > 0, scheduleScrollToBottom]);
 
   const openSettings = useCallback(() => {
     setDraftConfig(apiConfig);
@@ -371,7 +418,10 @@ export function ChatWorkbench() {
       ];
       return next.slice(-120);
     });
-  }, []);
+    if (isStreamingRef.current && autoFollowRef.current) {
+      scheduleScrollToBottom("auto");
+    }
+  }, [scheduleScrollToBottom]);
 
   const sendMessage = useCallback(
     async (text: string) => {
@@ -423,6 +473,7 @@ export function ChatWorkbench() {
         };
       });
 
+      autoFollowRef.current = true;
       setTurns((prev) => [...prev, userTurn, assistantTurn]);
       setInput("");
       setIsStreaming(true);
@@ -727,7 +778,7 @@ export function ChatWorkbench() {
           </div>
         </header>
 
-        <section className="chat-scroll">
+        <section className="chat-scroll" ref={chatScrollRef} onScroll={handleChatScroll}>
           {turns.length === 0 ? (
             <div className="welcome">
               <div className="welcome-badge">
@@ -777,7 +828,7 @@ export function ChatWorkbench() {
               </div>
             </div>
           ) : (
-            <div className="chat-thread" data-testid="chat-thread">
+            <div className="chat-thread" ref={chatThreadRef} data-testid="chat-thread">
               {turns.map((turn) =>
                 turn.role === "user" ? (
                   <div key={turn.id} className="turn-user">
