@@ -9,3 +9,5 @@ artifacts
 /dist/
 .vinext/
 .cloudflare/
+next-env.d.ts
+*.tsbuildinfo

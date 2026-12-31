@@ -599,8 +599,8 @@ export function ChatWorkbench() {
             <Sparkles size={16} />
           </div>
           <div>
-            <strong>Intelligent UI</strong>
-            <span>OpenAI-Compatible × Workers</span>
+            <strong>KinetUI</strong>
+            <span>kinetui v0.5.0 × Workers</span>
           </div>
         </div>
 
@@ -684,7 +684,7 @@ export function ChatWorkbench() {
         <header className="stage-header">
           <div className="header-left">
             <span className={`live-dot ${isConfigured ? "" : "idle"}`} />
-            <span className="header-title">Intelligent UI Live</span>
+            <span className="header-title">KinetUI Live</span>
             <span className="header-chip">{isConfigured ? apiConfig.model : "未配置模型"}</span>
             <span className="header-chip subtle">
               {wireMode === "compile" ? "compile 模式" : "mdx 零JS模式"}
@@ -731,7 +731,7 @@ export function ChatWorkbench() {
           {turns.length === 0 ? (
             <div className="welcome">
               <div className="welcome-badge">
-                <Sparkles size={13} /> OpenAI-Compatible API + intelligent-ui SDK
+                <Sparkles size={13} /> OpenAI-Compatible API + kinetui v0.5.0 SDK
               </div>
               <h1>接入任意 OpenAI 兼容模型，实时长出原生交互界面</h1>
               <p>
