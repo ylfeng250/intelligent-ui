@@ -12,6 +12,7 @@ import {
 type Props = {
   messageId: string;
   patches: IncomingStreamEvent[];
+  readOnly?: boolean;
   onStateChange?: (messageId: string, state: Record<string, unknown>) => void;
   onAction?: (action: IntelligentUIAction, state: Record<string, unknown>) => unknown | Promise<unknown>;
   onOps?: (ops: unknown[], meta: { renderMs: number; opCount: number }) => void;
@@ -24,6 +25,7 @@ const sharedStateAdapter = createLocalStorageStateAdapter("iui-next:");
 export function IntelligentUIView({
   messageId,
   patches,
+  readOnly = false,
   onStateChange,
   onAction,
   onOps,
@@ -46,6 +48,7 @@ export function IntelligentUIView({
       messageId,
       appBlockSandboxUrl: "/iui-sandbox.html",
       stateAdapter: sharedStateAdapter,
+      readOnly,
       onStateChange(id, state) {
         callbacksRef.current.onStateChange?.(id, state);
       },
@@ -87,6 +90,10 @@ export function IntelligentUIView({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [messageId]);
+
+  useEffect(() => {
+    surfaceRef.current?.setReadOnly(readOnly);
+  }, [readOnly]);
 
   useEffect(() => {
     const surface = surfaceRef.current;

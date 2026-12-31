@@ -600,7 +600,7 @@ export function ChatWorkbench() {
           </div>
           <div>
             <strong>KinetUI</strong>
-            <span>kinetui v0.5.0 × Workers</span>
+            <span>kinetui v0.6.0 × Workers</span>
           </div>
         </div>
 
@@ -731,7 +731,7 @@ export function ChatWorkbench() {
           {turns.length === 0 ? (
             <div className="welcome">
               <div className="welcome-badge">
-                <Sparkles size={13} /> OpenAI-Compatible API + kinetui v0.5.0 SDK
+                <Sparkles size={13} /> OpenAI-Compatible API + kinetui v0.6.0 SDK
               </div>
               <h1>接入任意 OpenAI 兼容模型，实时长出原生交互界面</h1>
               <p>
