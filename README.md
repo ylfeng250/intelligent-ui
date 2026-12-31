@@ -17,7 +17,8 @@ A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (
 
 <p>
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
-  <a href="https://kinetui.yelao.workers.dev">Live AI Playground (BYOK)</a> ·
+  <a href="https://ylfeng250.github.io/kinetui/en/">Docs Site</a> ·
+  <a href="https://kinetui.yelao.workers.dev">Live AI Playground</a> ·
   <a href="https://ui.hopev5.com">Mock Demo</a> ·
   <a href="./docs/protocol-v1.md">Protocol v1.1 Spec</a> ·
   <a href="./docs/syntax.md">Syntax Reference</a> ·

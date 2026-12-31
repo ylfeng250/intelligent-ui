@@ -17,7 +17,8 @@ A2UI 严格超集组件目录（18/18 原语 + 18 项扩展）· Standard Schema
 
 <p>
   <a href="./README.md">English</a> · <strong>简体中文</strong> ·
-  <a href="https://kinetui.yelao.workers.dev">真模型在线体验 (BYOK)</a> ·
+  <a href="https://ylfeng250.github.io/kinetui/">官方文档站</a> ·
+  <a href="https://kinetui.yelao.workers.dev">真模型在线体验</a> ·
   <a href="https://ui.hopev5.com">Mock 演示站</a> ·
   <a href="./docs/protocol-v1.md">Protocol v1.1 规范</a> ·
   <a href="./docs/syntax.zh-CN.md">语法规范</a> ·
