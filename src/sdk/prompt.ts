@@ -656,8 +656,11 @@ function escapeJsonForXmlTag(value: unknown): string {
 }
 
 function stripInlineStateBlock(content: string): string {
-  const idx = content.indexOf("\n]]>intelligent-ui:state");
-  return idx >= 0 ? content.slice(0, idx) : content;
+  for (const marker of ["\n]]>kinetui:state", "\n]]>intelligent-ui:state"]) {
+    const idx = content.indexOf(marker);
+    if (idx >= 0) return content.slice(0, idx);
+  }
+  return content;
 }
 
 function findLastIndex<T>(arr: T[], pred: (item: T) => boolean): number {

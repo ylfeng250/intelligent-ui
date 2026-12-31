@@ -13,7 +13,7 @@ import {
 import { SCENARIOS } from "../src/mock/scenarios.ts";
 import { DEMO_CATALOG } from "../src/app/custom-components.ts";
 
-const CLI = resolve("bin/intelligent-ui.mjs");
+const CLI = resolve("bin/kinetui.mjs");
 
 test("validateMdx accepts valid interactive MDX and reports stats", () => {
   const src = [

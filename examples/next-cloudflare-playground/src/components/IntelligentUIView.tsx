@@ -7,7 +7,7 @@ import {
   type IncomingStreamEvent,
   type IntelligentUIAction,
   type IntelligentUISurface,
-} from "intelligent-ui/client";
+} from "kinetui/client";
 
 type Props = {
   messageId: string;

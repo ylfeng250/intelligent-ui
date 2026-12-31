@@ -54,8 +54,8 @@ jobs:
 
       - name: CLI & ESM export smoke check
         run: |
-          node bin/intelligent-ui.mjs --version
-          printf 'const [n, setN] = useState(1)\n<button onClick={() => setN(n + 1)}>Add</button>\n' | node bin/intelligent-ui.mjs validate --stdin
+          node bin/kinetui.mjs --version
+          printf 'const [n, setN] = useState(1)\n<button onClick={() => setN(n + 1)}>Add</button>\n' | node bin/kinetui.mjs validate --stdin
           node --input-type=module -e '
             import * as root from "./dist-sdk/sdk/index.js";
             import * as srv from "./dist-sdk/sdk/server.js";

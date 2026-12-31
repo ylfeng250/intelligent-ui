@@ -58,7 +58,7 @@
 
 ```mermaid
 flowchart LR
-  LLM["大模型文本流<br/>(Markdown + MDX + useState)"] -->|文本增量 delta| SC["intelligent-ui/server<br/>repairPartial + compileDil"]
+  LLM["大模型文本流<br/>(Markdown + MDX + useState)"] -->|文本增量 delta| SC["kinetui/server<br/>repairPartial + compileDil"]
   Tools["宿主工具返回真值"] -->|setBinding| SC
   SC -->|"编译 JS + 增量 constants<br/>+ fallbackMarkdown"| Wire["宿主传输协议<br/>(SSE / WS / gRPC)"]
   Wire -->|"ui_patch"| Worker["Web Worker 隔离沙箱<br/>原型冻结 + 800ms 看门狗"]
@@ -71,11 +71,11 @@ flowchart LR
 本库定位非常纯粹：**一个「增强版 Markdown / MDX 交互渲染引擎」**（原位替代 `<ReactMarkdown />`），**绝不定义或绑死上游 Agent 协议**。详见 [`docs/architecture.md`](./docs/architecture.md)。
 
 - **SDK 只负责 5 件事**：
-  1. `intelligent-ui/catalog`：覆盖 Google A2UI Basic Catalog 全部 18 个 UI 原语 + `grid` / `table` / `chart` / `stat` / `progress` / `badge` / `switch` / `form` / `codeblock` / `blockquote` / `link` / `cite` / `AsyncImage` / `AppBlock`，内置表单校验与 WAI-ARIA 无障碍属性，支持 `extendCatalog` 扩展；
-  2. `intelligent-ui/prompt`：`buildSystemPrompt()` 由 Catalog 与客户端能力协商（`ClientCapabilities`：视口/语言/主题/组件集）自动编译提示词；`buildModelMessages()` 保持历史助手消息原文不动（保护 Prompt Cache），仅导出用户修改过的脏状态（自动剔除密码敏感字段并转义 XML 分隔符），同时通过 `<genui_binding_facts>` 保留多轮绑定真值；
-  3. `intelligent-ui/validate`：`validateMdx()` / `autoFixMdx()` / `formatValidationFeedback()` 基于零 `eval` 的 AST 解析器提供语法、目录、枚举、Hook 与安全能力扫描（原生兼容 Cloudflare Workers，内置 `intelligent-ui` CLI）；
-  4. `intelligent-ui/server`：`createStreamCompiler()` 消费纯文本增量 `push(delta)` 与只读绑定 `setBinding` / 流后实时更新 `pushDataUpdate`，输出带协议版本、单调序号（支持 `getEventsSince` 断线续传）、异步超时保护与 `toArchive()` 标准存档的紧凑增量帧；
-  5. `intelligent-ui/client`：`createIntelligentUISurface()` 多路复用共享 Web Worker 沙箱，支持带 `key` 的原地 DOM 协调（输入框不失焦）、`strict-bindings` 媒体 URL 防外传策略、用户手势强校验动作闭环与异步 `onAction` 状态回传。
+  1. `kinetui/catalog`：覆盖 Google A2UI Basic Catalog 全部 18 个 UI 原语 + `grid` / `table` / `chart` / `stat` / `progress` / `badge` / `switch` / `form` / `codeblock` / `blockquote` / `link` / `cite` / `AsyncImage` / `AppBlock`，内置表单校验与 WAI-ARIA 无障碍属性，支持 `extendCatalog` 扩展；
+  2. `kinetui/prompt`：`buildSystemPrompt()` 由 Catalog 与客户端能力协商（`ClientCapabilities`：视口/语言/主题/组件集）自动编译提示词；`buildModelMessages()` 保持历史助手消息原文不动（保护 Prompt Cache），仅导出用户修改过的脏状态（自动剔除密码敏感字段并转义 XML 分隔符），同时通过 `<genui_binding_facts>` 保留多轮绑定真值；
+  3. `kinetui/validate`：`validateMdx()` / `autoFixMdx()` / `formatValidationFeedback()` 基于零 `eval` 的 AST 解析器提供语法、目录、枚举、Hook 与安全能力扫描（原生兼容 Cloudflare Workers，内置 `kinetui` CLI）；
+  4. `kinetui/server`：`createStreamCompiler()` 消费纯文本增量 `push(delta)` 与只读绑定 `setBinding` / 流后实时更新 `pushDataUpdate`，输出带协议版本、单调序号（支持 `getEventsSince` 断线续传）、异步超时保护与 `toArchive()` 标准存档的紧凑增量帧；
+  5. `kinetui/client`：`createIntelligentUISurface()` 多路复用共享 Web Worker 沙箱，支持带 `key` 的原地 DOM 协调（输入框不失焦）、`strict-bindings` 媒体 URL 防外传策略、用户手势强校验动作闭环与异步 `onAction` 状态回传。
 - **宿主应用 / Agent 框架继续完全掌控**：思考过程（`thinking`）、工具调用卡片（`tool_call` / `tool_result`）、来源引用、鉴权与传输协议。在你的消息 `parts[]` 渲染列表里，思考和工具由宿主自己画，文本块原位放 `<IntelligentUISurface />` 即可；如需让 UI 引用工具返回的真实价格/库存，调用一次 `compiler.setBinding("product", toolResult)` 即可零耦合打通。
 
 *(注：本仓库演示页中的思考过程与工具调用条位于演示宿主层 [`src/app/agent-trace.ts`](./src/app/agent-trace.ts)，仅作为集成范例，不属于 SDK。)*
@@ -127,7 +127,7 @@ import {
   buildSystemPrompt,
   buildModelMessages,
   createStreamCompiler,
-} from "intelligent-ui/server";
+} from "kinetui/server";
 
 // 1. 按需扩展业务组件目录（单一事实来源）
 const catalog = extendCatalog(CATALOG, {
@@ -181,14 +181,14 @@ for (const tail of await compiler.finish()) {
 
 ### 二、前端 SDK 接入与默认主题（原位替代 Markdown 渲染器）
 
-只需一行引入零依赖默认样式表 `intelligent-ui/styles.css`（原生支持 `data-iui-theme="dark"` 深色模式、`data-iui-accent` 主色预设及 `--iui-*` 变量定制）：
+只需一行引入零依赖默认样式表 `kinetui/styles.css`（原生支持 `data-iui-theme="dark"` 深色模式、`data-iui-accent` 主色预设及 `--iui-*` 变量定制）：
 
 ```ts
-import "intelligent-ui/styles.css";
+import "kinetui/styles.css";
 import {
   createIntelligentUIConversation,
   createHttpStateAdapter,
-} from "intelligent-ui/client";
+} from "kinetui/client";
 
 const conversation = createIntelligentUIConversation();
 
@@ -231,7 +231,7 @@ surface.pushEvent(uiPatch);
 ### 三、静态校验、自动修复与 CLI
 
 ```ts
-import { validateMdx, autoFixMdx, formatValidationFeedback } from "intelligent-ui/validate";
+import { validateMdx, autoFixMdx, formatValidationFeedback } from "kinetui/validate";
 
 const { source } = autoFixMdx(llmOutput); // 自动剥离外层 ```mdx 围栏并补全未闭合标签
 const result = validateMdx(source, { strict: false });
@@ -246,11 +246,11 @@ if (!result.ok) {
 
 ```bash
 # 校验 MDX 文件或标准输入（通过退出码 0，失败退出码 1）
-npx intelligent-ui validate ./response.mdx
-cat response.mdx | npx intelligent-ui validate --stdin --fix --json
+npx kinetui validate ./response.mdx
+cat response.mdx | npx kinetui validate --stdin --fix --json
 
 # 导出由 Catalog 编译生成的标准 System Prompt
-npx intelligent-ui prompt --format mdx
+npx kinetui prompt --format mdx
 ```
 
 完整语法、设计令牌、组件目录与 12 项诊断码详见 **[语法与组件规范](./docs/syntax.zh-CN.md)**。

@@ -18,9 +18,9 @@ Every production Agent stack already has its own transport and message schema. F
 | Layer | Owned By | Responsibilities |
 | --- | --- | --- |
 | **Agent & Transport** | **Host App** | Runs LLM & tools, streams thinking/tool/citation frames in its own protocol, persists chat history |
-| **Catalog & Prompt** | **`intelligent-ui/catalog` & `prompt`** | Single source of truth for A2UI-superset UI components; compiles Schema + read-only `dataBindings` into MDX System Prompt; strips stored view state before sending history to LLM (`buildModelMessages`) |
-| **Text Stream Compiler** | **`intelligent-ui/server` (`createStreamCompiler`)** | Consumes **only** raw Markdown/MDX `delta: string` chunks + optional `setBinding(name, data)` calls; emits compiled JS + incremental `constants` (or repaired MDX) + `fallbackMarkdown` |
-| **Interactive Surface** | **`intelligent-ui/client` (`createIntelligentUISurface`)** | Runs compiled UI inside an isolated Web Worker sandbox, applies flicker-free native DOM updates, emits `onStateChange(state)` and `onAction(action)` back to the host |
+| **Catalog & Prompt** | **`kinetui/catalog` & `prompt`** | Single source of truth for A2UI-superset UI components; compiles Schema + read-only `dataBindings` into MDX System Prompt; strips stored view state before sending history to LLM (`buildModelMessages`) |
+| **Text Stream Compiler** | **`kinetui/server` (`createStreamCompiler`)** | Consumes **only** raw Markdown/MDX `delta: string` chunks + optional `setBinding(name, data)` calls; emits compiled JS + incremental `constants` (or repaired MDX) + `fallbackMarkdown` |
+| **Interactive Surface** | **`kinetui/client` (`createIntelligentUISurface`)** | Runs compiled UI inside an isolated Web Worker sandbox, applies flicker-free native DOM updates, emits `onStateChange(state)` and `onAction(action)` back to the host |
 
 ---
 

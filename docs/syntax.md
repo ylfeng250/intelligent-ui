@@ -263,7 +263,7 @@ Local UI interactions (`setQty`, `setTab`, `setCoupon`) stay inside the sandbox 
 
 ## 10. Static Validation Codes (`validateMdx` & CLI)
 
-Validate any MDX/DIL document programmatically (`intelligent-ui/validate`) or in CI (`npx intelligent-ui validate <file>`):
+Validate any MDX/DIL document programmatically (`kinetui/validate`) or in CI (`npx kinetui validate <file>`):
 
 | Code | Severity | Meaning |
 | --- | --- | --- |

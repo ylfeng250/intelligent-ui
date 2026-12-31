@@ -1,4 +1,4 @@
-@import "intelligent-ui/styles.css";
+@import "kinetui/styles.css";
 
 :root {
   color-scheme: light;
@@ -869,7 +869,7 @@ button, input, select, textarea { font: inherit; }
 }
 .btn-primary:hover { background: var(--accent-hover); }
 
-/* Built-in `.dil-*` component styles are imported from `intelligent-ui/styles.css` above. */
+/* Built-in `.dil-*` component styles are imported from `kinetui/styles.css` above. */
 
 @media (max-width: 1120px) {
   .studio-shell, .studio-shell.inspector-open { grid-template-columns: 240px minmax(0, 1fr); }

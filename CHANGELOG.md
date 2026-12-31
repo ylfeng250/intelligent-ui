@@ -1,8 +1,19 @@
 # Changelog
 
-All notable changes to **Intelligent UI** are documented in this file.
+All notable changes to **KinetUI** (formerly *Intelligent UI*) are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.5.0] - 2026-12-31
+
+### Added
+- **Initial `kinetui` npm release**: published package as `kinetui` (`kinetui`, `kinetui/catalog`, `kinetui/prompt`, `kinetui/validate`, `kinetui/server`, `kinetui/client`, `kinetui/styles.css`) with CLI binary `kinetui` (`bin/kinetui.mjs`) and automated GitHub Actions npm release workflow (OIDC Trusted Publishing + `NPM_TOKEN` support with provenance).
+- **Node 20 LTS compatibility & zero-dependency SDK build**: pure TypeScript 5.8 build pipeline (`tsconfig.sdk.json`, `scripts/build-sdk.mjs`) emitting standard ESM `.js` + `.d.ts` + source maps into `dist-sdk/`, unified Node 20/22/24 runner (`scripts/run-ts.mjs`), and `workerUrl` / `workerFactory` host overrides.
+- **Protocol v1.1 structured schemas & Standard Schema v1**: `PropSchema` support for nested `array`/`object`/`union`, `required`, numeric/length/pattern bounds, custom validators, zero-dependency `fromStandardSchema()` adapter (Zod / Valibot / ArkType), plus `ActionCatalog` (`defineAction` / `defineActionCatalog`) and `QueryCatalog` (`defineQuery` / `defineQueryCatalog`).
+- **Reactive read-only `useQuery` & declarative form validation**: `useQuery(name, params, fallback)` across both `compile` and `mdx` modes with stale `queryId` race protection and schema validation; built-in `GenUI.validate(values, rules, locale?)` and `GenUI.<action>(payload, { validate })` submission gating.
+- **Anti-DoS security quotas**: `safe-expr` execution limits (`maxCallDepth`, `maxStringLength`, `maxArrayLength`, ReDoS regex guards, uncatchable `SafeSecurityError` / `WatchdogStepError`) and compiler/validator `ResourceLimits` (`maxSourceLength`, `maxAstDepth`, `maxNodes`).
+- **Prefix-committed incremental stream compiler**: `src/compiler/incremental.ts` eliminates `O(N^2)` full-document reparsing on long streams (~38x speedup on 31 KB streams) while preserving identical `UIOp[]`, `fallbackMarkdown`, and diagnostics.
+- **Bilingual Prompt/Validator & telemetry**: `locale: "en" | "zh"` in `buildSystemPrompt` / `validateMdx`, `onTelemetry` hook and `getStats()` in `createStreamCompiler`, and formal protocol specification in `docs/protocol-v1.md`.
 
 ## [0.4.1] - 2026-12-30
 

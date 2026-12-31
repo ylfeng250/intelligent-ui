@@ -7,12 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v0.2.0)"
+        description: "Release tag (e.g. v0.5.0 or v0.5.0-alpha.1)"
         required: true
         type: string
+      publish_npm:
+        description: "Publish package to npmjs.org"
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
+  id-token: write
 
 jobs:
   release:
@@ -27,6 +33,7 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: "24"
+          registry-url: "https://registry.npmjs.org"
           cache: npm
 
       - name: Resolve tag
@@ -34,10 +41,13 @@ jobs:
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag }}"
+            PUBLISH_NPM="${{ inputs.publish_npm }}"
           else
             TAG="${GITHUB_REF_NAME}"
+            PUBLISH_NPM="true"
           fi
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "publish_npm=${PUBLISH_NPM}" >> "$GITHUB_OUTPUT"
           PKG_VER=$(node -p "require('./package.json').version")
           echo "pkg_ver=${PKG_VER}" >> "$GITHUB_OUTPUT"
           if [ "${TAG}" != "v${PKG_VER}" ]; then
@@ -51,22 +61,46 @@ jobs:
       - name: Typecheck (strict TypeScript)
         run: npm run typecheck
 
-      - name: Run unit tests
-        run: npm test
+      - name: Build SDK (ESM + .d.ts)
+        run: npm run build:sdk
+
+      - name: Run unit tests (native TS & Node 20 compiled JS)
+        run: |
+          npm test
+          npm run test:compiled
 
       - name: Run boundary & edge suites
         run: |
           npm run boundary
           npm run edge
 
+      - name: CLI smoke check
+        run: |
+          node bin/kinetui.mjs --version
+          printf 'const [n, setN] = useState(1)\n<button onClick={() => setN(n + 1)}>Add</button>\n' | node bin/kinetui.mjs validate --stdin
+
       - name: Build production bundle
         run: npm run build
 
-      - name: Pack release tarball (no npm publish)
+      - name: Pack release tarball
         id: pack
         run: |
           TGZ=$(npm pack --silent | tail -n 1)
           echo "tgz=${TGZ}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish to npm (Trusted Publishing OIDC or NPM_TOKEN fallback)
+        if: steps.meta.outputs.publish_npm == 'true'
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            export NODE_AUTH_TOKEN="$NPM_TOKEN"
+          fi
+          if [[ "${{ steps.meta.outputs.tag }}" == *-* ]]; then
+            npm publish --provenance --access public --tag next
+          else
+            npm publish --provenance --access public
+          fi
 
       - name: Create GitHub Release
         env:
@@ -78,6 +112,6 @@ jobs:
             gh release upload "$TAG" "$TGZ" --clobber
           else
             gh release create "$TAG" "$TGZ" \
-              --title "Intelligent UI ${TAG}" \
+              --title "KinetUI ${TAG}" \
               --generate-notes
           fi

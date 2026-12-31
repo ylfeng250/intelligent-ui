@@ -7,7 +7,7 @@ import {
   type ChatMessage,
   type ClientCapabilities,
   type StateSnapshotMap,
-} from "intelligent-ui/server";
+} from "kinetui/server";
 import { HOST_TOOLS, executeHostTool } from "@/lib/tools";
 
 export const dynamic = "force-dynamic";

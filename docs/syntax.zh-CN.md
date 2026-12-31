@@ -263,7 +263,7 @@ const total = seats * unit
 
 ## 10. 静态校验诊断码（`validateMdx` 与 CLI）
 
-可通过 `intelligent-ui/validate` API 或 `npx intelligent-ui validate <file>` 进行静态校验：
+可通过 `kinetui/validate` API 或 `npx kinetui validate <file>` 进行静态校验：
 
 | 诊断码 | 级别 | 含义 |
 | --- | --- | --- |

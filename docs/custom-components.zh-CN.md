@@ -5,7 +5,7 @@
 </p>
 
 本文档介绍两类生产定制需求：
-1. **引入与定制默认样式表（`intelligent-ui/styles.css`）**——开箱即用的浅色/深色主题、色系预设与 `--iui-*` CSS 变量体系。
+1. **引入与定制默认样式表（`kinetui/styles.css`）**——开箱即用的浅色/深色主题、色系预设与 `--iui-*` CSS 变量体系。
 2. **接入业务自定义组件与覆写内置组件**——单一事实来源 Schema、完整的 `mount` / `update` / `unmount` 生命周期、`childrenSlot` 子插槽、React/Vue/ECharts 桥接，以及原生 iOS/Android 接入方式。
 
 ---
@@ -14,16 +14,16 @@
 
 ### 1. 一行引入默认样式
 
-SDK 内置零依赖样式表 `intelligent-ui/styles.css`，接入方无需再手写任何 `.dil-*` 样式：
+SDK 内置零依赖样式表 `kinetui/styles.css`，接入方无需再手写任何 `.dil-*` 样式：
 
 ```ts
 // Vite / React / SPA 入口
-import "intelligent-ui/styles.css";
+import "kinetui/styles.css";
 ```
 
 ```css
 /* Next.js globals.css 等 CSS 入口 */
-@import "intelligent-ui/styles.css";
+@import "kinetui/styles.css";
 ```
 
 挂载容器加上 `class="dil-root"` 即可自动获得完整排版、控件、表格、图表与动画样式。
@@ -80,7 +80,7 @@ import "intelligent-ui/styles.css";
 
 ```ts
 // shared/catalog.ts
-import { CATALOG, defineComponent, extendCatalog } from "intelligent-ui/catalog";
+import { CATALOG, defineComponent, extendCatalog } from "kinetui/catalog";
 
 export const APP_CATALOG = extendCatalog(CATALOG, {
   ...defineComponent("CouponTicket", {
@@ -108,7 +108,7 @@ export const APP_CATALOG = extendCatalog(CATALOG, {
 ### 第 2 步：服务端注入 `APP_CATALOG`
 
 ```ts
-import { buildSystemPrompt, createStreamCompiler, validateMdx } from "intelligent-ui/server";
+import { buildSystemPrompt, createStreamCompiler, validateMdx } from "kinetui/server";
 import { APP_CATALOG } from "./shared/catalog";
 
 const systemPrompt = buildSystemPrompt({ catalog: APP_CATALOG, format: "mdx" });
@@ -127,7 +127,7 @@ const compiler = createStreamCompiler({ catalog: APP_CATALOG, format: "mdx", wir
 - **`ctx.emit(ctx.props.onToggle, args)`**：把用户交互回调安全派发回沙箱里的 MDX `useState`，**0 次模型调用**。
 
 ```ts
-import { createIntelligentUISurface } from "intelligent-ui/client";
+import { createIntelligentUISurface } from "kinetui/client";
 import { APP_CATALOG } from "./shared/catalog";
 
 const surface = createIntelligentUISurface({
@@ -176,7 +176,7 @@ const surface = createIntelligentUISurface({
 ```tsx
 import React from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { CustomComponentContext, CustomComponentRenderer } from "intelligent-ui/client";
+import type { CustomComponentContext, CustomComponentRenderer } from "kinetui/client";
 
 export function createReactBridge<TProps extends Record<string, unknown>>(
   Component: React.ComponentType<TProps>,

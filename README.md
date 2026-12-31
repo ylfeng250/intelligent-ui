@@ -58,7 +58,7 @@ A2UI-compatible component catalog (18/18 Basic Catalog primitives + 18 extension
 
 ```mermaid
 flowchart LR
-  LLM["LLM Token Stream<br/>(Markdown + MDX + useState)"] -->|text deltas| SC["intelligent-ui/server<br/>repairPartial + compileDil"]
+  LLM["LLM Token Stream<br/>(Markdown + MDX + useState)"] -->|text deltas| SC["kinetui/server<br/>repairPartial + compileDil"]
   Tools["Host Tool Results"] -->|setBinding| SC
   SC -->|"JS + incremental constants<br/>+ fallbackMarkdown"| Wire["Host Transport<br/>(SSE / WS / gRPC)"]
   Wire -->|"ui_patch"| Worker["Web Worker Sandbox<br/>Lockdown + 800ms Watchdog"]
@@ -68,14 +68,14 @@ flowchart LR
 
 ### Architecture Boundary (Read First)
 
-`intelligent-ui` is deliberately scoped as an **enhanced Markdown / MDX interactive rendering engine** — a drop-in upgrade for `<ReactMarkdown />`. It **never defines or locks you into an upstream Agent protocol**. See [`docs/architecture.md`](./docs/architecture.md).
+`kinetui` is deliberately scoped as an **enhanced Markdown / MDX interactive rendering engine** — a drop-in upgrade for `<ReactMarkdown />`. It **never defines or locks you into an upstream Agent protocol**. See [`docs/architecture.md`](./docs/architecture.md).
 
 - **The SDK owns 5 focused modules**:
-  1. `intelligent-ui/catalog` — Covers all 18 Google A2UI Basic Catalog UI primitives plus `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `form`, `codeblock`, `blockquote`, `link`, `cite`, `AsyncImage`, and `AppBlock`, with built-in form validation/ARIA props and `extendCatalog` extensibility.
-  2. `intelligent-ui/prompt` — `buildSystemPrompt()` compiles MDX/DIL instructions + negotiated `ClientCapabilities` (`viewport`, `locale`, `theme`, `supportedComponents`) straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache), exports only dirty non-sensitive state (redacting passwords & escaping XML tags), and retains historical tool bindings via `<genui_binding_facts>`.
-  3. `intelligent-ui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide zero-`eval` AST syntax, catalog, enum, hook, and capability security checks (100% Cloudflare Workers compatible, also exposed via the `intelligent-ui` CLI).
-  4. `intelligent-ui/server` — `createStreamCompiler()` consumes **only** raw text deltas (`push(delta: string)`) and authoritative read-only data bindings (`setBinding(name, data)` / post-stream `pushDataUpdate()`), emitting compact delta frames with protocol version, sequence numbers (`getEventsSince` resumability), bounded async timeouts, and `toArchive()` persistence envelopes.
-  5. `intelligent-ui/client` — `createIntelligentUISurface()` multiplexes surfaces onto a shared, zero-`eval` AST-interpreted Web Worker sandbox, performs keyed flicker-free DOM reconciliation (preserving `<input>` focus), enforces `strict-bindings` media URL policies and user-gesture action gates, and supports async `onAction` result closed loops.
+  1. `kinetui/catalog` — Covers all 18 Google A2UI Basic Catalog UI primitives plus `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `form`, `codeblock`, `blockquote`, `link`, `cite`, `AsyncImage`, and `AppBlock`, with built-in form validation/ARIA props and `extendCatalog` extensibility.
+  2. `kinetui/prompt` — `buildSystemPrompt()` compiles MDX/DIL instructions + negotiated `ClientCapabilities` (`viewport`, `locale`, `theme`, `supportedComponents`) straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache), exports only dirty non-sensitive state (redacting passwords & escaping XML tags), and retains historical tool bindings via `<genui_binding_facts>`.
+  3. `kinetui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide zero-`eval` AST syntax, catalog, enum, hook, and capability security checks (100% Cloudflare Workers compatible, also exposed via the `kinetui` CLI).
+  4. `kinetui/server` — `createStreamCompiler()` consumes **only** raw text deltas (`push(delta: string)`) and authoritative read-only data bindings (`setBinding(name, data)` / post-stream `pushDataUpdate()`), emitting compact delta frames with protocol version, sequence numbers (`getEventsSince` resumability), bounded async timeouts, and `toArchive()` persistence envelopes.
+  5. `kinetui/client` — `createIntelligentUISurface()` multiplexes surfaces onto a shared, zero-`eval` AST-interpreted Web Worker sandbox, performs keyed flicker-free DOM reconciliation (preserving `<input>` focus), enforces `strict-bindings` media URL policies and user-gesture action gates, and supports async `onAction` result closed loops.
 - **Your Host App / Agent Framework stays in full control of**: thinking/reasoning blocks (`thinking`), tool-call cards (`tool_call` / `tool_result`), citations, authentication, and wire framing. Render thinking and tool cards with your own components in `message.parts[]`, and drop `<IntelligentUISurface />` where `<ReactMarkdown />` used to live.
 
 *(Note: The thinking/tool trace bar in this repository's demo playground lives strictly in [`src/app/agent-trace.ts`](./src/app/agent-trace.ts) as an integration example and is not part of the SDK.)*
@@ -127,7 +127,7 @@ import {
   buildSystemPrompt,
   buildModelMessages,
   createStreamCompiler,
-} from "intelligent-ui/server";
+} from "kinetui/server";
 
 // 1. Extend the built-in component catalog (single source of truth)
 const catalog = extendCatalog(CATALOG, {
@@ -182,14 +182,14 @@ For simple text-only streams, use `toSseResponse(createIntelligentUIStream(textA
 
 ### 2. Client SDK Integration & Default Theme (Drop-In Markdown Replacement)
 
-Import the zero-dependency default theme stylesheet once (`intelligent-ui/styles.css` — supports Light/Dark mode via `data-iui-theme="dark"`, accent presets via `data-iui-accent`, and `--iui-*` CSS tokens):
+Import the zero-dependency default theme stylesheet once (`kinetui/styles.css` — supports Light/Dark mode via `data-iui-theme="dark"`, accent presets via `data-iui-accent`, and `--iui-*` CSS tokens):
 
 ```ts
-import "intelligent-ui/styles.css";
+import "kinetui/styles.css";
 import {
   createIntelligentUIConversation,
   createHttpStateAdapter,
-} from "intelligent-ui/client";
+} from "kinetui/client";
 
 const conversation = createIntelligentUIConversation();
 
@@ -232,7 +232,7 @@ See [`docs/custom-components.md`](./docs/custom-components.md) and [`examples/cu
 ### 3. Static Validation, Auto-Fix & CLI
 
 ```ts
-import { validateMdx, autoFixMdx, formatValidationFeedback } from "intelligent-ui/validate";
+import { validateMdx, autoFixMdx, formatValidationFeedback } from "kinetui/validate";
 
 const { source } = autoFixMdx(llmOutput); // Strips outer ```mdx fences & closes dangling tags
 const result = validateMdx(source, { strict: false });
@@ -247,11 +247,11 @@ Built-in zero-dependency CLI (ready for CI gates and local prompt inspection):
 
 ```bash
 # Validate an MDX file or stdin (exits 0 on pass, 1 on failure)
-npx intelligent-ui validate ./response.mdx
-cat response.mdx | npx intelligent-ui validate --stdin --fix --json
+npx kinetui validate ./response.mdx
+cat response.mdx | npx kinetui validate --stdin --fix --json
 
 # Print the catalog-compiled System Prompt
-npx intelligent-ui prompt --format mdx
+npx kinetui prompt --format mdx
 ```
 
 See the full **[Syntax & Validation Reference](./docs/syntax.md)** for every component, design token, and diagnostic code.
@@ -290,7 +290,7 @@ npm run build      # Production bundle
 
 ```text
 bin/
-  intelligent-ui.mjs # Zero-dependency CLI (validate / prompt)
+  kinetui.mjs        # Zero-dependency CLI (validate / prompt)
 src/
   sdk/               # Public SDK exports (pure MDX engine, zero host Agent protocol coupling)
     catalog.ts       # defineCatalog / extendCatalog / DESIGN_TOKENS (strict A2UI superset)

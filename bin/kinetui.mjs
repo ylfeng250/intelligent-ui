@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /**
- * intelligent-ui CLI
+ * kinetui CLI
  *
  * Commands:
- *   intelligent-ui validate [file] [--stdin] [--format mdx|dil] [--strict] [--json] [--fix] [--write]
- *   intelligent-ui prompt [--format mdx|dil] [--no-appblock] [--no-examples]
- *   intelligent-ui --version | --help
+ *   kinetui validate [file] [--stdin] [--format mdx|dil] [--strict] [--json] [--fix] [--write]
+ *   kinetui prompt [--format mdx|dil] [--no-appblock] [--no-examples]
+ *   kinetui --version | --help
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -24,7 +24,7 @@ async function loadSdk() {
     return import(pathToFileURL(resolve(__dirname, "../src/sdk/index.ts")).href);
   }
   console.error(
-    `intelligent-ui CLI requires compiled SDK artifacts on Node ${process.versions.node}. Run 'npm run build:sdk' first.`,
+    `kinetui CLI requires compiled SDK artifacts on Node ${process.versions.node}. Run 'npm run build:sdk' first.`,
   );
   process.exit(1);
 }
@@ -112,7 +112,7 @@ if (cmd === "validate") {
   } else if (filePath) {
     source = readFileSync(resolve(filePath), "utf8");
   } else {
-    console.error("Usage: intelligent-ui validate <file> | --stdin");
+    console.error("Usage: kinetui validate <file> | --stdin");
     process.exit(2);
   }
 
@@ -164,12 +164,12 @@ printHelp();
 process.exit(2);
 
 function printHelp() {
-  console.log(`intelligent-ui v${pkg.version}
+  console.log(`kinetui v${pkg.version}
 
 Usage:
-  intelligent-ui validate <file> [options]
-  intelligent-ui validate --stdin [options]
-  intelligent-ui prompt [options]
+  kinetui validate <file> [options]
+  kinetui validate --stdin [options]
+  kinetui prompt [options]
 
 Validate options:
   --stdin              Read MDX/DIL source from stdin

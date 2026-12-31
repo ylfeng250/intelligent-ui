@@ -8,7 +8,7 @@ const SANDBOX_CSP =
 
 const nextConfig: NextConfig = {
   images: { unoptimized: true },
-  transpilePackages: ["intelligent-ui"],
+  transpilePackages: ["kinetui"],
   async headers() {
     return [
       {

@@ -29,7 +29,7 @@ import {
   detectClientCapabilities,
   type IncomingStreamEvent,
   type IntelligentUIAction,
-} from "intelligent-ui/client";
+} from "kinetui/client";
 import { IntelligentUIView } from "./IntelligentUIView";
 
 type ProviderPresetId = "openai" | "deepseek" | "openrouter" | "siliconflow" | "groq" | "custom";
@@ -736,7 +736,7 @@ export function ChatWorkbench() {
               <h1>接入任意 OpenAI 兼容模型，实时长出原生交互界面</h1>
               <p>
                 填入你自己的 <strong>OpenAI / DeepSeek / OpenRouter / 硅基流动 / Groq</strong> 或任意 OpenAI-Like 接口。
-                由 <code>intelligent-ui/prompt</code> 自动编译提示词、<code>createStreamCompiler</code> 流式编译、
+                由 <code>kinetui/prompt</code> 自动编译提示词、<code>createStreamCompiler</code> 流式编译、
                 客户端 Worker 沙箱本地响应交互——拖滑块、切配色、开弹窗全程 <strong>0 次模型调用</strong>。
               </p>
 

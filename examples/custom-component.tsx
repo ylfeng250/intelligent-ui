@@ -7,13 +7,13 @@
  */
 import React from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { CATALOG, defineComponent, extendCatalog } from "intelligent-ui/catalog";
+import { CATALOG, defineComponent, extendCatalog } from "kinetui/catalog";
 import {
   createIntelligentUISurface,
   type CustomComponentContext,
   type CustomComponentRenderer,
-} from "intelligent-ui/client";
-import "intelligent-ui/styles.css";
+} from "kinetui/client";
+import "kinetui/styles.css";
 
 // ============================================================================
 // 1. Shared Catalog Definition (Single Source of Truth for Server & Client)

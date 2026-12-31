@@ -5,7 +5,7 @@
 </p>
 
 This guide covers two production customization tasks:
-1. **Using & customizing the default stylesheet (`intelligent-ui/styles.css`)** — light/dark mode, accent presets, and `--iui-*` design tokens.
+1. **Using & customizing the default stylesheet (`kinetui/styles.css`)** — light/dark mode, accent presets, and `--iui-*` design tokens.
 2. **Registering custom components & overriding built-ins** — single-source-of-truth schema, `mount` / `update` / `unmount` lifecycle, `childrenSlot`, React/Vue/ECharts bridges, and native iOS/Android mapping.
 
 ---
@@ -18,12 +18,12 @@ Import the zero-dependency stylesheet once in your app entry (or `globals.css` i
 
 ```ts
 // Vite / React / SPA entry
-import "intelligent-ui/styles.css";
+import "kinetui/styles.css";
 ```
 
 ```css
 /* Next.js / CSS entry */
-@import "intelligent-ui/styles.css";
+@import "kinetui/styles.css";
 ```
 
 Make sure the mount container has `class="dil-root"` so typography, spacing, and tokens scope cleanly.
@@ -80,7 +80,7 @@ Shared Catalog (extendCatalog + defineComponent)
 
 ```ts
 // shared/catalog.ts
-import { CATALOG, defineComponent, extendCatalog } from "intelligent-ui/catalog";
+import { CATALOG, defineComponent, extendCatalog } from "kinetui/catalog";
 
 export const APP_CATALOG = extendCatalog(CATALOG, {
   ...defineComponent("CouponTicket", {
@@ -108,7 +108,7 @@ export const APP_CATALOG = extendCatalog(CATALOG, {
 ### Step 2: Pass `APP_CATALOG` on the Server
 
 ```ts
-import { buildSystemPrompt, createStreamCompiler, validateMdx } from "intelligent-ui/server";
+import { buildSystemPrompt, createStreamCompiler, validateMdx } from "kinetui/server";
 import { APP_CATALOG } from "./shared/catalog";
 
 const systemPrompt = buildSystemPrompt({ catalog: APP_CATALOG, format: "mdx" });
@@ -127,7 +127,7 @@ const compiler = createStreamCompiler({ catalog: APP_CATALOG, format: "mdx", wir
 - **`ctx.emit(ctx.props.onToggle, args)`** dispatches sandbox callback props back into MDX `useState` with **0 LLM calls**.
 
 ```ts
-import { createIntelligentUISurface } from "intelligent-ui/client";
+import { createIntelligentUISurface } from "kinetui/client";
 import { APP_CATALOG } from "./shared/catalog";
 
 const surface = createIntelligentUISurface({
@@ -176,7 +176,7 @@ Use `mount` to create the framework root or library instance, `update` to pass f
 ```tsx
 import React from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { CustomComponentContext, CustomComponentRenderer } from "intelligent-ui/client";
+import type { CustomComponentContext, CustomComponentRenderer } from "kinetui/client";
 
 export function createReactBridge<TProps extends Record<string, unknown>>(
   Component: React.ComponentType<TProps>,
