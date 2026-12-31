@@ -32,7 +32,14 @@ import {
 } from "kinetui/client";
 import { IntelligentUIView } from "./IntelligentUIView";
 
-type ProviderPresetId = "openai" | "deepseek" | "openrouter" | "siliconflow" | "groq" | "custom";
+type ProviderPresetId =
+  | "workers-ai"
+  | "openai"
+  | "deepseek"
+  | "openrouter"
+  | "siliconflow"
+  | "groq"
+  | "custom";
 
 type ProviderPreset = {
   id: ProviderPresetId;
@@ -41,9 +48,18 @@ type ProviderPreset = {
   defaultModel: string;
   suggestedModels: string[];
   sendThinkingParam?: boolean;
+  noKeyRequired?: boolean;
 };
 
 const PROVIDER_PRESETS: ProviderPreset[] = [
+  {
+    id: "workers-ai",
+    label: "免费体验 (Workers AI)",
+    baseUrl: "",
+    defaultModel: "@cf/qwen/qwen3.8-27b",
+    suggestedModels: ["@cf/qwen/qwen3.8-27b", "@cf/qwen/qwen2.5-coder-32b-instruct"],
+    noKeyRequired: true,
+  },
   {
     id: "openai",
     label: "OpenAI",
@@ -102,10 +118,10 @@ type StoredApiConfig = {
 const CONFIG_STORAGE_KEY = "iui:byok-openai-config:v1";
 
 const DEFAULT_API_CONFIG: StoredApiConfig = {
-  preset: "openai",
-  baseUrl: "https://api.openai.com/v1",
+  preset: "workers-ai",
+  baseUrl: "",
   apiKey: "",
-  model: "gpt-4o-mini",
+  model: "@cf/qwen/qwen3.8-27b",
   enableTools: true,
   enableThinking: false,
   sendThinkingParam: false,
@@ -230,7 +246,13 @@ export function ChatWorkbench() {
   const snapshotsRef = useRef(stateSnapshots);
   snapshotsRef.current = stateSnapshots;
 
-  const isConfigured = Boolean(apiConfig.apiKey.trim() && apiConfig.baseUrl.trim() && apiConfig.model.trim());
+  const isWorkersAi = apiConfig.preset === "workers-ai";
+  const isConfigured =
+    isWorkersAi ||
+    Boolean(apiConfig.apiKey.trim() && apiConfig.baseUrl.trim() && apiConfig.model.trim());
+  const displayModelName = isWorkersAi
+    ? apiConfig.model.replace(/^@cf\/qwen\//, "")
+    : apiConfig.model;
 
   // Load saved API config & theme from browser localStorage
   useEffect(() => {
@@ -238,9 +260,11 @@ export function ChatWorkbench() {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as Partial<StoredApiConfig>;
-        const merged: StoredApiConfig = { ...DEFAULT_API_CONFIG, ...parsed };
-        setApiConfig(merged);
-        setDraftConfig(merged);
+        if (parsed.preset === "workers-ai" || (parsed.apiKey && parsed.apiKey.trim())) {
+          const merged: StoredApiConfig = { ...DEFAULT_API_CONFIG, ...parsed };
+          setApiConfig(merged);
+          setDraftConfig(merged);
+        }
       }
       const savedTheme = localStorage.getItem("iui:next-theme");
       if (savedTheme === "dark") {
@@ -348,7 +372,13 @@ export function ChatWorkbench() {
       // ignore
     }
     setSettingsOpen(false);
-    showToast(cleaned.apiKey ? `已保存 ${cleaned.model} 配置（仅存于本地浏览器）` : "已更新配置");
+    showToast(
+      cleaned.preset === "workers-ai"
+        ? `已切换至免费体验模型 ${cleaned.model.replace(/^@cf\/qwen\//, "")}`
+        : cleaned.apiKey
+          ? `已保存 ${cleaned.model} 配置（仅存于本地浏览器）`
+          : "已更新配置",
+    );
   };
 
   const clearConfig = () => {
@@ -360,7 +390,7 @@ export function ChatWorkbench() {
     } catch {
       // ignore
     }
-    showToast("已清除本地保存的 API Key");
+    showToast("已恢复默认免费体验模式（Cloudflare Workers AI · Qwen）");
   };
 
   const runTestConnection = async () => {
@@ -373,6 +403,7 @@ export function ChatWorkbench() {
         body: JSON.stringify({
           testConnection: true,
           apiConfig: {
+            provider: draftConfig.preset === "workers-ai" ? "workers-ai" : "byok",
             baseUrl: draftConfig.baseUrl.trim(),
             apiKey: draftConfig.apiKey.trim(),
             model: draftConfig.model.trim(),
@@ -428,8 +459,11 @@ export function ChatWorkbench() {
       const trimmed = text.trim();
       if (!trimmed || isStreaming) return;
 
-      if (!apiConfig.apiKey.trim() || !apiConfig.baseUrl.trim() || !apiConfig.model.trim()) {
-        showToast("请先配置你自己的 OpenAI 兼容 API Key");
+      if (
+        apiConfig.preset !== "workers-ai" &&
+        (!apiConfig.apiKey.trim() || !apiConfig.baseUrl.trim() || !apiConfig.model.trim())
+      ) {
+        showToast("请先配置你自己的 OpenAI 兼容 API Key，或切换为免费体验模式");
         openSettings();
         return;
       }
@@ -490,6 +524,7 @@ export function ChatWorkbench() {
             genuiStateSnapshots: snapshotsRef.current,
             capabilities: detectClientCapabilities({ theme }),
             apiConfig: {
+              provider: apiConfig.preset === "workers-ai" ? "workers-ai" : "byok",
               baseUrl: apiConfig.baseUrl,
               apiKey: apiConfig.apiKey,
               model: apiConfig.model,
@@ -655,9 +690,9 @@ export function ChatWorkbench() {
           </div>
         </div>
 
-        {/* BYOK Status Card */}
+        {/* Model / BYOK Status Card */}
         <div className="rail-section">
-          <div className="rail-label">模型接口（BYOK 自配密钥）</div>
+          <div className="rail-label">模型接口（免 Key 免费体验 / BYOK）</div>
           <button
             type="button"
             className={`byok-card ${isConfigured ? "ready" : "unconfigured"}`}
@@ -667,14 +702,16 @@ export function ChatWorkbench() {
             <div className="byok-card-top">
               <span className="byok-title">
                 <KeyRound size={13} />
-                {isConfigured ? apiConfig.model : "尚未配置 API Key"}
+                {isConfigured ? displayModelName : "尚未配置 API Key"}
               </span>
               <Settings2 size={13} />
             </div>
             <span className="byok-sub">
-              {isConfigured
-                ? apiConfig.baseUrl.replace(/^https?:\/\//, "")
-                : "点击填入 OpenAI / DeepSeek / OpenRouter 等接口"}
+              {isWorkersAi
+                ? "Cloudflare Workers AI · 免费直连"
+                : isConfigured
+                  ? apiConfig.baseUrl.replace(/^https?:\/\//, "")
+                  : "点击填入 OpenAI / DeepSeek / OpenRouter 等接口"}
             </span>
           </button>
         </div>
@@ -736,7 +773,9 @@ export function ChatWorkbench() {
           <div className="header-left">
             <span className={`live-dot ${isConfigured ? "" : "idle"}`} />
             <span className="header-title">KinetUI Live</span>
-            <span className="header-chip">{isConfigured ? apiConfig.model : "未配置模型"}</span>
+            <span className="header-chip">
+              {isWorkersAi ? `${displayModelName} · 免费` : isConfigured ? apiConfig.model : "未配置模型"}
+            </span>
             <span className="header-chip subtle">
               {wireMode === "compile" ? "compile 模式" : "mdx 零JS模式"}
             </span>
@@ -791,17 +830,27 @@ export function ChatWorkbench() {
                 客户端 Worker 沙箱本地响应交互——拖滑块、切配色、开弹窗全程 <strong>0 次模型调用</strong>。
               </p>
 
-              {hydratedConfig && !isConfigured && (
+              {hydratedConfig && (
                 <div className="setup-banner">
                   <div className="setup-banner-text">
                     <ShieldCheck size={18} />
                     <div>
-                      <strong>先配置你的 API Key 即可开玩</strong>
-                      <span>密钥仅保存在本地浏览器 localStorage，Workers 仅做实时流式转发，不存储任何 Key。</span>
+                      <strong>
+                        {isWorkersAi
+                          ? `免 Key 开箱体验已就绪（Cloudflare Workers AI · ${displayModelName}）`
+                          : isConfigured
+                            ? `当前使用自定义模型：${apiConfig.model}`
+                            : "先配置你的 API Key 即可开玩"}
+                      </strong>
+                      <span>
+                        {isWorkersAi
+                          ? "直接点击下方任意场景即可体验真模型流式长出界面；如需体验 DeepSeek / OpenAI 等更强模型，可随时配置自己的 API Key。"
+                          : "密钥仅保存在本地浏览器 localStorage，Workers 仅做实时流式转发，不存储任何 Key。"}
+                      </span>
                     </div>
                   </div>
                   <button type="button" className="setup-banner-btn" onClick={openSettings}>
-                    <KeyRound size={14} /> 立即配置 API
+                    <KeyRound size={14} /> {isWorkersAi ? "切换自有 Key" : "修改 API 配置"}
                   </button>
                 </div>
               )}
@@ -927,9 +976,11 @@ export function ChatWorkbench() {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder={
-                isConfigured
-                  ? `使用 ${apiConfig.model} 实时生成可交互界面...`
-                  : "请先点右上角「API 配置」填入你的 OpenAI 兼容 API Key..."
+                isWorkersAi
+                  ? `免 Key 体验中（${displayModelName}），直接输入需求实时生成交互界面...`
+                  : isConfigured
+                    ? `使用 ${apiConfig.model} 实时生成可交互界面...`
+                    : "请先点右上角「API 配置」填入你的 OpenAI 兼容 API Key..."
               }
               disabled={isStreaming}
               data-testid="chat-input"
@@ -1041,38 +1092,42 @@ export function ChatWorkbench() {
                 </div>
               </div>
 
-              <div className="settings-field">
-                <label htmlFor="cfg-base-url">API Base URL</label>
-                <input
-                  id="cfg-base-url"
-                  type="url"
-                  value={draftConfig.baseUrl}
-                  onChange={(e) => setDraftConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
-                  placeholder="https://api.openai.com/v1"
-                />
-              </div>
+              {draftConfig.preset !== "workers-ai" && (
+                <>
+                  <div className="settings-field">
+                    <label htmlFor="cfg-base-url">API Base URL</label>
+                    <input
+                      id="cfg-base-url"
+                      type="url"
+                      value={draftConfig.baseUrl}
+                      onChange={(e) => setDraftConfig((prev) => ({ ...prev, baseUrl: e.target.value }))}
+                      placeholder="https://api.openai.com/v1"
+                    />
+                  </div>
 
-              <div className="settings-field">
-                <label htmlFor="cfg-api-key">API Key</label>
-                <div className="key-input-wrap">
-                  <input
-                    id="cfg-api-key"
-                    type={showKey ? "text" : "password"}
-                    value={draftConfig.apiKey}
-                    onChange={(e) => setDraftConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
-                    placeholder="sk-..."
-                    autoComplete="off"
-                  />
-                  <button
-                    type="button"
-                    className="key-eye-btn"
-                    onClick={() => setShowKey((v) => !v)}
-                    title={showKey ? "隐藏 Key" : "显示 Key"}
-                  >
-                    {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </div>
-              </div>
+                  <div className="settings-field">
+                    <label htmlFor="cfg-api-key">API Key</label>
+                    <div className="key-input-wrap">
+                      <input
+                        id="cfg-api-key"
+                        type={showKey ? "text" : "password"}
+                        value={draftConfig.apiKey}
+                        onChange={(e) => setDraftConfig((prev) => ({ ...prev, apiKey: e.target.value }))}
+                        placeholder="sk-..."
+                        autoComplete="off"
+                      />
+                      <button
+                        type="button"
+                        className="key-eye-btn"
+                        onClick={() => setShowKey((v) => !v)}
+                        title={showKey ? "隐藏 Key" : "显示 Key"}
+                      >
+                        {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div className="settings-field">
                 <label htmlFor="cfg-model">模型名称（Model）</label>
@@ -1146,20 +1201,32 @@ export function ChatWorkbench() {
               <div className="privacy-note">
                 <ShieldCheck size={15} />
                 <span>
-                  安全说明：你的 API Key 仅保存在当前浏览器的 <code>localStorage</code> 中，仅在发起对话时经由 HTTPS 转发至你填写的接口，Cloudflare Workers 不保存也不记录任何密钥。
+                  {draftConfig.preset === "workers-ai" ? (
+                    <>
+                      免费体验说明：由 Cloudflare Workers AI 免费层驱动（默认 <code>@cf/qwen/qwen3.8-27b</code>），无需填写 Key，服务端按 IP 限流保护每日 10,000 Neurons 额度。
+                    </>
+                  ) : (
+                    <>
+                      安全说明：你的 API Key 仅保存在当前浏览器的 <code>localStorage</code> 中，仅在发起对话时经由 HTTPS 转发至你填写的接口，Cloudflare Workers 不保存也不记录任何密钥。
+                    </>
+                  )}
                 </span>
               </div>
             </div>
 
             <div className="settings-foot">
               <button type="button" className="btn-subtle danger" onClick={clearConfig}>
-                清除 Key
+                恢复免费模式
               </button>
               <div className="settings-foot-right">
                 <button
                   type="button"
                   className="btn-subtle"
-                  disabled={testingConn || !draftConfig.apiKey.trim() || !draftConfig.baseUrl.trim()}
+                  disabled={
+                    testingConn ||
+                    (draftConfig.preset !== "workers-ai" &&
+                      (!draftConfig.apiKey.trim() || !draftConfig.baseUrl.trim()))
+                  }
                   onClick={() => void runTestConnection()}
                 >
                   {testingConn ? <Loader2 size={14} className="spin" /> : null}

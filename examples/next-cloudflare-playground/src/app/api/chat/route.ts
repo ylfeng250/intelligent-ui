@@ -1,4 +1,5 @@
 import { NextRequest } from "next/server";
+import { env as cfEnv, type WorkersAiBinding } from "cloudflare:workers";
 import {
   CATALOG,
   buildModelMessages,
@@ -12,6 +13,48 @@ import { HOST_TOOLS, executeHostTool } from "@/lib/tools";
 
 export const dynamic = "force-dynamic";
 
+const DEFAULT_WORKERS_AI_MODEL = "@cf/qwen/qwen3.8-27b";
+const ALLOWED_WORKERS_AI_MODELS = new Set([
+  "@cf/qwen/qwen3.8-27b",
+  "@cf/qwen/qwen2.5-coder-32b-instruct",
+]);
+
+const FREE_RATE_WINDOW_MIN_MS = 60_000;
+const FREE_RATE_MAX_PER_MIN = 4;
+const FREE_RATE_WINDOW_HOUR_MS = 3_600_000;
+const FREE_RATE_MAX_PER_HOUR = 20;
+const ipHits = new Map<string, number[]>();
+
+function checkFreeRateLimit(ip: string): { ok: true } | { ok: false; error: string } {
+  const now = Date.now();
+  const prev = (ipHits.get(ip) ?? []).filter((ts) => now - ts < FREE_RATE_WINDOW_HOUR_MS);
+  const lastMin = prev.filter((ts) => now - ts < FREE_RATE_WINDOW_MIN_MS);
+  if (lastMin.length >= FREE_RATE_MAX_PER_MIN) {
+    return {
+      ok: false,
+      error: "免费体验模式触发每分钟频率限制（4 次/分钟），请稍等片刻，或在右上角「API 配置」填入自己的 API Key 解除限制。",
+    };
+  }
+  if (prev.length >= FREE_RATE_MAX_PER_HOUR) {
+    return {
+      ok: false,
+      error: "免费体验模式本小时体验次数已达上限（20 次/小时），请在右上角「API 配置」填入自己的 OpenAI / DeepSeek Key 继续无限体验。",
+    };
+  }
+  prev.push(now);
+  ipHits.set(ip, prev);
+  if (ipHits.size > 1000) {
+    for (const [k, list] of ipHits.entries()) {
+      if (!list.some((ts) => now - ts < FREE_RATE_WINDOW_HOUR_MS)) ipHits.delete(k);
+    }
+  }
+  return { ok: true };
+}
+
+function getWorkersAi(): WorkersAiBinding | null {
+  return cfEnv?.AI ?? null;
+}
+
 type OpenAIMessage = {
   role: "system" | "user" | "assistant" | "tool";
   content: string | null;
@@ -24,6 +67,7 @@ type OpenAIMessage = {
 };
 
 type ApiConfigInput = {
+  provider?: "workers-ai" | "byok";
   baseUrl?: string;
   apiKey?: string;
   model?: string;
@@ -146,38 +190,85 @@ export async function POST(req: NextRequest) {
 
   const cfg = body.apiConfig ?? {};
   const apiKey = (cfg.apiKey ?? "").trim();
-  const model = (cfg.model ?? "").trim();
   const rawBaseUrl = (cfg.baseUrl ?? "").trim();
+  const requestedModel = (cfg.model ?? "").trim();
+  const useWorkersAi = cfg.provider === "workers-ai" || (!apiKey && !rawBaseUrl);
 
-  if (!apiKey) {
-    return new Response(
-      JSON.stringify({
-        code: "MISSING_API_KEY",
-        error: "请先在右上角「API 配置」中填入你自己的 OpenAI 兼容 API Key。",
-      }),
-      { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
-    );
-  }
-  if (!model) {
-    return new Response(
-      JSON.stringify({ error: "请在「API 配置」中指定模型名称（例如 gpt-4o-mini / deepseek-flash）。" }),
-      { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
-    );
-  }
+  let model = requestedModel;
+  let endpoint = "";
+  let workersAi: WorkersAiBinding | null = null;
 
-  const resolved = resolveChatEndpoint(rawBaseUrl);
-  if (resolved.error || !resolved.endpoint) {
-    return new Response(JSON.stringify({ error: resolved.error }), {
-      status: 400,
-      headers: { "Content-Type": "application/json; charset=utf-8" },
-    });
+  if (useWorkersAi) {
+    workersAi = getWorkersAi();
+    if (!workersAi) {
+      return new Response(
+        JSON.stringify({
+          code: "WORKERS_AI_UNAVAILABLE",
+          error: "当前本地环境未挂载 Cloudflare Workers AI 绑定，请在右上角「API 配置」中填入自己的 OpenAI 兼容 API Key，或部署到 Cloudflare Workers 体验免费 Qwen 模型。",
+        }),
+        { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
+      );
+    }
+    model = ALLOWED_WORKERS_AI_MODELS.has(requestedModel)
+      ? requestedModel
+      : DEFAULT_WORKERS_AI_MODEL;
+
+    if (!body.testConnection) {
+      const clientIp =
+        req.headers.get("cf-connecting-ip") ||
+        req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+        "anonymous";
+      const rateCheck = checkFreeRateLimit(clientIp);
+      if (!rateCheck.ok) {
+        return new Response(
+          JSON.stringify({ code: "RATE_LIMITED", error: rateCheck.error }),
+          { status: 429, headers: { "Content-Type": "application/json; charset=utf-8" } },
+        );
+      }
+    }
+  } else {
+    if (!apiKey) {
+      return new Response(
+        JSON.stringify({
+          code: "MISSING_API_KEY",
+          error: "请先在右上角「API 配置」中填入你自己的 OpenAI 兼容 API Key，或切换为「免费体验 (Workers AI)」。",
+        }),
+        { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
+      );
+    }
+    if (!model) {
+      return new Response(
+        JSON.stringify({ error: "请在「API 配置」中指定模型名称（例如 gpt-4o-mini / deepseek-flash）。" }),
+        { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
+      );
+    }
+
+    const resolved = resolveChatEndpoint(rawBaseUrl);
+    if (resolved.error || !resolved.endpoint) {
+      return new Response(JSON.stringify({ error: resolved.error }), {
+        status: 400,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      });
+    }
+    endpoint = resolved.endpoint;
   }
-  const endpoint = resolved.endpoint;
 
   // Lightweight connection check used by the Settings modal
   if (body.testConnection) {
     const t0 = Date.now();
     try {
+      if (useWorkersAi && workersAi) {
+        await workersAi.run(model, {
+          messages: [{ role: "user", content: "Reply with OK" }],
+          max_tokens: 16,
+          stream: false,
+          ...(model === "@cf/qwen/qwen3.8-27b" ? { reasoning_effort: "low" } : {}),
+        });
+        return new Response(
+          JSON.stringify({ ok: true, model, latencyMs: Date.now() - t0 }),
+          { status: 200, headers: { "Content-Type": "application/json; charset=utf-8" } },
+        );
+      }
       const testRes = await fetch(endpoint, {
         method: "POST",
         headers: {
@@ -212,10 +303,11 @@ export async function POST(req: NextRequest) {
   }
 
   const wireMode = body.wireMode === "mdx" ? "mdx" : "compile";
-  const enableTools = cfg.enableTools !== false;
+  const enableTools = cfg.enableTools !== false && model !== "@cf/qwen/qwen2.5-coder-32b-instruct";
   const sendThinkingParam = Boolean(cfg.sendThinkingParam);
   const enableThinking = Boolean(cfg.enableThinking);
-  const incomingMessages = Array.isArray(body.messages) ? body.messages : [];
+  const rawIncomingMessages = Array.isArray(body.messages) ? body.messages : [];
+  const incomingMessages = useWorkersAi ? rawIncomingMessages.slice(-10) : rawIncomingMessages;
   const snapshots = body.genuiStateSnapshots ?? {};
 
   const encoder = new TextEncoder();
@@ -277,114 +369,208 @@ export async function POST(req: NextRequest) {
         hasContent: boolean;
       }> => {
         const useTools = allowTools && activeTools.length > 0;
-        const makePayload = (withTools: boolean) => ({
-          model,
-          messages,
-          stream: true,
-          temperature: 0.3,
-          ...(sendThinkingParam
-            ? { thinking: { type: enableThinking ? "enabled" : "disabled" } }
-            : {}),
-          ...(withTools ? { tools: activeTools, tool_choice: "auto" } : {}),
-        });
-
-        let resp = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${apiKey}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(makePayload(useTools)),
-          signal: req.signal,
-        });
-
-        // Graceful fallback if an OpenAI-compatible model rejects `tools`
-        if (!resp.ok && useTools && (resp.status === 400 || resp.status === 422)) {
-          resp = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${apiKey}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify(makePayload(false)),
-            signal: req.signal,
-          });
-        }
-
-        if (!resp.ok || !resp.body) {
-          const errText = await resp.text().catch(() => resp.statusText);
-          throw new Error(`Upstream API HTTP ${resp.status}: ${errText.slice(0, 300)}`);
-        }
-
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
         let hasContent = false;
         const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
 
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const lines = buf.split("\n");
-          buf = lines.pop() ?? "";
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line.startsWith("data:")) continue;
-            const dataStr = line.slice(5).trim();
-            if (!dataStr || dataStr === "[DONE]") continue;
-            let parsed: {
-              choices?: Array<{
+        const emitContentChunk = (text: string) => {
+          if (!text) return;
+          hasContent = true;
+          const clean = stripper.push(text);
+          if (clean) {
+            const patch = compiler.push(clean);
+            if (patch) {
+              send({ type: "ui_patch", patch, rawDelta: clean });
+            }
+          }
+        };
+
+        const consumeChunkObj = (parsed: Record<string, unknown>) => {
+          const choices = Array.isArray(parsed.choices)
+            ? (parsed.choices as Array<{
                 delta?: {
                   content?: string | null;
                   reasoning_content?: string | null;
                   reasoning?: string | null;
                   tool_calls?: Array<{
-                    index: number;
+                    index?: number;
                     id?: string;
                     function?: { name?: string; arguments?: string };
                   }>;
                 };
-              }>;
-            };
-            try {
-              parsed = JSON.parse(dataStr);
-            } catch {
-              continue;
-            }
-            const delta = parsed.choices?.[0]?.delta;
-            if (!delta) continue;
+                message?: {
+                  content?: string | null;
+                  reasoning_content?: string | null;
+                  tool_calls?: Array<{
+                    id?: string;
+                    function?: { name?: string; arguments?: string };
+                  }>;
+                };
+              }>)
+            : null;
 
+          const delta = choices?.[0]?.delta;
+          const msg = choices?.[0]?.message;
+
+          if (delta) {
             const reasoningDelta = delta.reasoning_content || delta.reasoning;
-            if (reasoningDelta) {
-              send({ type: "thinking", delta: reasoningDelta });
-            }
-
+            if (reasoningDelta) send({ type: "thinking", delta: reasoningDelta });
             if (delta.tool_calls?.length) {
-              for (const tc of delta.tool_calls) {
-                const existing = toolCallMap.get(tc.index) ?? {
-                  id: tc.id || `tc_${tc.index}`,
+              delta.tool_calls.forEach((tc, fallbackIdx) => {
+                const idx = typeof tc.index === "number" ? tc.index : fallbackIdx;
+                const existing = toolCallMap.get(idx) ?? {
+                  id: tc.id || `tc_${idx}`,
                   name: "",
                   arguments: "",
                 };
                 if (tc.id) existing.id = tc.id;
                 if (tc.function?.name) existing.name += tc.function.name;
                 if (tc.function?.arguments) existing.arguments += tc.function.arguments;
-                toolCallMap.set(tc.index, existing);
-              }
+                toolCallMap.set(idx, existing);
+              });
             }
+            if (delta.content) emitContentChunk(delta.content);
+            return;
+          }
 
-            if (delta.content) {
-              hasContent = true;
-              const clean = stripper.push(delta.content);
-              if (clean) {
-                const patch = compiler.push(clean);
-                if (patch) {
-                  send({ type: "ui_patch", patch, rawDelta: clean });
-                }
+          if (msg) {
+            if (msg.reasoning_content) send({ type: "thinking", delta: msg.reasoning_content });
+            if (msg.tool_calls?.length) {
+              msg.tool_calls.forEach((tc, idx) => {
+                toolCallMap.set(idx, {
+                  id: tc.id || `tc_${idx}`,
+                  name: tc.function?.name || "",
+                  arguments:
+                    typeof tc.function?.arguments === "string"
+                      ? tc.function.arguments
+                      : JSON.stringify(tc.function?.arguments ?? {}),
+                });
+              });
+            }
+            if (msg.content) emitContentChunk(msg.content);
+            return;
+          }
+
+          // Legacy Workers AI SSE / JSON shape: { response: string, tool_calls?: [...] }
+          if (typeof parsed.reasoning_content === "string" && parsed.reasoning_content) {
+            send({ type: "thinking", delta: parsed.reasoning_content });
+          }
+          if (Array.isArray(parsed.tool_calls)) {
+            (parsed.tool_calls as Array<Record<string, unknown>>).forEach((tc, idx) => {
+              const fn = (tc.function as { name?: string; arguments?: unknown } | undefined) ?? undefined;
+              const name = String(fn?.name ?? tc.name ?? "");
+              const rawArgs = fn?.arguments ?? tc.arguments ?? {};
+              const argsStr = typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs);
+              if (name) {
+                toolCallMap.set(idx, {
+                  id: String(tc.id ?? `tc_${idx}`),
+                  name,
+                  arguments: argsStr,
+                });
+              }
+            });
+          }
+          if (typeof parsed.response === "string" && parsed.response) {
+            emitContentChunk(parsed.response);
+          }
+        };
+
+        const consumeSseBody = async (bodyStream: ReadableStream<Uint8Array>) => {
+          const reader = bodyStream.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split("\n");
+            buf = lines.pop() ?? "";
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line.startsWith("data:")) continue;
+              const dataStr = line.slice(5).trim();
+              if (!dataStr || dataStr === "[DONE]") continue;
+              try {
+                consumeChunkObj(JSON.parse(dataStr) as Record<string, unknown>);
+              } catch {
+                continue;
               }
             }
           }
+        };
+
+        if (useWorkersAi && workersAi) {
+          const makeAiInput = (withTools: boolean): Record<string, unknown> => ({
+            messages,
+            stream: true,
+            temperature: 0.3,
+            max_tokens: 2048,
+            ...(model === "@cf/qwen/qwen3.8-27b" ? { reasoning_effort: "low" } : {}),
+            ...(withTools ? { tools: activeTools, tool_choice: "auto" } : {}),
+          });
+
+          let aiOutput: unknown;
+          try {
+            aiOutput = await workersAi.run(model, makeAiInput(useTools));
+          } catch (err) {
+            if (useTools) {
+              aiOutput = await workersAi.run(model, makeAiInput(false));
+            } else {
+              const rawMsg = err instanceof Error ? err.message : String(err);
+              if (/neuron|quota|limit|429/i.test(rawMsg)) {
+                throw new Error(
+                  "今日 Cloudflare Workers AI 免费体验额度（10,000 Neurons/天）已用完，请在右上角「API 配置」填入自己的 API Key 继续使用。",
+                );
+              }
+              throw new Error(`Workers AI (${model}) 调用失败: ${rawMsg}`);
+            }
+          }
+
+          if (aiOutput && typeof (aiOutput as ReadableStream<Uint8Array>).getReader === "function") {
+            await consumeSseBody(aiOutput as ReadableStream<Uint8Array>);
+          } else if (aiOutput && typeof aiOutput === "object") {
+            consumeChunkObj(aiOutput as Record<string, unknown>);
+          }
+        } else {
+          const makePayload = (withTools: boolean) => ({
+            model,
+            messages,
+            stream: true,
+            temperature: 0.3,
+            ...(sendThinkingParam
+              ? { thinking: { type: enableThinking ? "enabled" : "disabled" } }
+              : {}),
+            ...(withTools ? { tools: activeTools, tool_choice: "auto" } : {}),
+          });
+
+          let resp = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify(makePayload(useTools)),
+            signal: req.signal,
+          });
+
+          // Graceful fallback if an OpenAI-compatible model rejects `tools`
+          if (!resp.ok && useTools && (resp.status === 400 || resp.status === 422)) {
+            resp = await fetch(endpoint, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${apiKey}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify(makePayload(false)),
+              signal: req.signal,
+            });
+          }
+
+          if (!resp.ok || !resp.body) {
+            const errText = await resp.text().catch(() => resp.statusText);
+            throw new Error(`Upstream API HTTP ${resp.status}: ${errText.slice(0, 300)}`);
+          }
+
+          await consumeSseBody(resp.body);
         }
 
         const leftover = stripper.flush();
