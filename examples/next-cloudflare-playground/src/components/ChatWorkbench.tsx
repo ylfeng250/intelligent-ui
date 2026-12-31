@@ -55,8 +55,8 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
     id: "deepseek",
     label: "DeepSeek",
     baseUrl: "https://api.deepseek.com/v1",
-    defaultModel: "deepseek-chat",
-    suggestedModels: ["deepseek-chat", "deepseek-flash", "deepseek-reasoner"],
+    defaultModel: "deepseek-flash",
+    suggestedModels: ["deepseek-flash", "deepseek-pro"],
     sendThinkingParam: true,
   },
   {
@@ -1030,7 +1030,7 @@ export function ChatWorkbench() {
                   type="text"
                   value={draftConfig.model}
                   onChange={(e) => setDraftConfig((prev) => ({ ...prev, model: e.target.value }))}
-                  placeholder="gpt-4o-mini / deepseek-chat / ..."
+                  placeholder="gpt-4o-mini / deepseek-flash / ..."
                 />
                 {activePreset && activePreset.suggestedModels.length > 0 && (
                   <div className="model-pills">

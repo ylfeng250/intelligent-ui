@@ -160,7 +160,7 @@ export async function POST(req: NextRequest) {
   }
   if (!model) {
     return new Response(
-      JSON.stringify({ error: "请在「API 配置」中指定模型名称（例如 gpt-4o-mini / deepseek-chat）。" }),
+      JSON.stringify({ error: "请在「API 配置」中指定模型名称（例如 gpt-4o-mini / deepseek-flash）。" }),
       { status: 400, headers: { "Content-Type": "application/json; charset=utf-8" } },
     );
   }
