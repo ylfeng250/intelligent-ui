@@ -43,7 +43,7 @@
     "README.zh-CN.md"
   ],
   "bin": {
-    "kinetui": "./bin/kinetui.mjs"
+    "kinetui": "bin/kinetui.mjs"
   },
   "exports": {
     ".": {

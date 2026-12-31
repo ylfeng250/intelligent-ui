@@ -88,18 +88,37 @@ jobs:
           TGZ=$(npm pack --silent | tail -n 1)
           echo "tgz=${TGZ}" >> "$GITHUB_OUTPUT"
 
-      - name: Publish to npm (Trusted Publishing OIDC or NPM_TOKEN fallback)
+      - name: Publish to npm (Trusted Publishing OIDC or NPM_TOKEN with staging fallback)
         if: steps.meta.outputs.publish_npm == 'true'
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [ -n "$NPM_TOKEN" ]; then
             export NODE_AUTH_TOKEN="$NPM_TOKEN"
-          fi
-          if [[ "${{ steps.meta.outputs.tag }}" == *-* ]]; then
-            npm publish --provenance --access public --tag next
           else
-            npm publish --provenance --access public
+            unset NODE_AUTH_TOKEN
+            unset NPM_CONFIG_USERCONFIG
+          fi
+
+          PUBLISH_ARGS=(--provenance --access public)
+          if [[ "${{ steps.meta.outputs.tag }}" == *-* ]]; then
+            PUBLISH_ARGS+=(--tag next)
+          fi
+
+          set +e
+          OUTPUT=$(npm publish "${PUBLISH_ARGS[@]}" 2>&1)
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+
+          if [ "$STATUS" -ne 0 ]; then
+            if echo "$OUTPUT" | grep -q "E_STAGE_REQUIRED"; then
+              echo "::notice::Token requires staged publishing (E_STAGE_REQUIRED); falling back to npm stage publish."
+              npm stage publish "${PUBLISH_ARGS[@]}"
+              echo "::notice::kinetui@${{ steps.meta.outputs.pkg_ver }} staged on npm. Approve it with 2FA on npmjs.com or via 'npm stage approve' to publish."
+            else
+              exit "$STATUS"
+            fi
           fi
 
       - name: Create GitHub Release
