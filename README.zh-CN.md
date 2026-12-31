@@ -7,8 +7,8 @@
 覆盖 Google A2UI Basic Catalog 全部 18 项组件原语 + 18 项扩展 · Schema 驱动提示词编译器 · 流式半成品修补 · 零 `eval` 受限 AST 沙箱运行时 · 零运行时依赖
 
 <p>
-  <a href="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/intelligent-ui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/ylfeng250/intelligent-ui/releases"><img src="https://img.shields.io/github/v/release/ylfeng250/intelligent-ui?color=0f766e" alt="Release" /></a>
+  <a href="https://github.com/ylfeng250/kinetui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/kinetui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/ylfeng250/kinetui/releases"><img src="https://img.shields.io/github/v/release/ylfeng250/kinetui?color=0f766e" alt="Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <img src="https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg" alt="Node.js >= 22.18" />
   <img src="https://img.shields.io/badge/dependencies-0-teal.svg" alt="Zero Runtime Dependencies" />

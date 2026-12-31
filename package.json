@@ -6,10 +6,10 @@
   "homepage": "https://ui.hopev5.com",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ylfeng250/intelligent-ui.git"
+    "url": "git+https://github.com/ylfeng250/kinetui.git"
   },
   "bugs": {
-    "url": "https://github.com/ylfeng250/intelligent-ui/issues"
+    "url": "https://github.com/ylfeng250/kinetui/issues"
   },
   "publishConfig": {
     "access": "public"

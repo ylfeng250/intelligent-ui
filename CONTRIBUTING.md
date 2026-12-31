@@ -15,8 +15,8 @@ Thank you for your interest in contributing to **Intelligent UI**!
 Requires **Node.js >= 22.18** (native TypeScript execution).
 
 ```bash
-git clone https://github.com/ylfeng250/intelligent-ui.git
-cd intelligent-ui
+git clone https://github.com/ylfeng250/kinetui.git
+cd kinetui
 npm install
 npm run dev
 ```
