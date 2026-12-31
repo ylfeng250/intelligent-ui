@@ -57,6 +57,24 @@ export function repairPartial(input: string, options: RepairOptions = {}): Repai
       }
     }
 
+    // 1b. Top-level single-line bare JS declarations (`const` / `let` / `var ...`):
+    //     Never scan `<` inside bare JS lines as JSX tags (so `const ok = a<box` works cleanly).
+    if (
+      (i === 0 || input[i - 1] === "\n") &&
+      openTags.length === 0 &&
+      /^[ \t]*(?:const|let|var)\s/.test(input.slice(i, i + 20))
+    ) {
+      const nl = input.indexOf("\n", i);
+      if (nl >= 0) {
+        out += input.slice(i, nl + 1);
+        i = nl + 1;
+        continue;
+      }
+      out += input.slice(i);
+      i = input.length;
+      break;
+    }
+
     // 2. Inline backtick code spans (`...`): protect `<tag>` and `{` inside inline code
     if (input[i] === "`") {
       let tickLen = 1;

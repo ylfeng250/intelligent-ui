@@ -95,7 +95,7 @@ const total = seats * unit
 | `prop={42}` / `prop={true}` / `prop={null}` | 数字 / 布尔 / null 字面量 | `padding={4}` |
 | `prop={expr}` | 动态 JS 表达式（在沙箱中求值） | `value={seats}`、`onClick={() => setSeats(seats + 1)}` |
 
-> **小于号 `<` 空格规则**：表达式中的比较运算符 `<` 两侧**必须留空格**（写 `a < b`，不要写 `a<b`），避免被词法扫描误判为 JSX 起始标签。
+> **小于号 `<` 自动消歧**：编译器已自动隔离顶层裸 JS 语句、`{#if ...}`、属性 `{expr}` 以及正文 `${expr}`/`{expr}` 内部的表达式词法，写 `a<b` 或 `a < b` 均可正确解析，不会被误判为 JSX 起始标签。
 
 ---
 

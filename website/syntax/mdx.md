@@ -296,8 +296,8 @@ KinetUI 提供两种共用同一套组件目录（36 组件）、同一套 `UIOp
 | `prop={42}` / `prop={true}` / `prop={null}` | 数字 / 布尔 / null 字面量 | `padding={4}`、`columns={2}` |
 | `prop={expr}` | 沙箱动态表达式或事件回调 | `value={seats}`、`onClick={() => setSeats(seats + 1)}` |
 
-::: danger 重要避坑：小于号 `<` 两侧必须加空格
-在 `{expr}` 中写比较运算时，务必写成 `a < b`（两侧留空格），**不要写成 `a<b`**，否则词法扫描器可能将其误判为 JSX 起始标签！
+::: tip 词法自动消歧：比较运算符 `<` 无需刻意加空格
+编译器在顶层裸 JS 语句（`const`/`let`/`var`）、`{#if ...}`、属性 `{expr}` 与段落插值 `${expr}` / `{expr}` 内均已跳过 JSX 标签扫描，写 `a<b`、`a<box` 或 `a < b` 均可稳定解析，不会被误判为 JSX 起始标签。
 :::
 
 ### 4.3 沙箱表达式白名单与禁用清单
@@ -427,7 +427,7 @@ const res = useQuery("searchOrders", { status, q }, { total: 0, revenue: 0, rows
 | 场景 | 反例（会被校验拦截或行为异常） | 正例（推荐写法） |
 | --- | --- | --- |
 | 多行状态声明 | `const cfg = {\n  a: 1\n}` | `const cfg = { a: 1 }`（每条声明严格单行） |
-| 小于号比较 | `{#if count<5}` | `{#if count < 5}`（`<` 两侧加空格） |
+| 列表未加 `key` | `{#each items as item}<row>...</row>{/each}` | `{#each items as item}<row key={item.id}>...</row>{/each}`（防输入框失焦） |
 | 条件内写 Hook | `{#if open}\nconst [x, setX] = useState(0)\n{/if}` | 把 `useState` 提升到顶层，仅在 JSX 中用 `{#if open}` |
 | 重复状态 key | 两条 `const [x, setX] = useState(...)` | 每个状态使用唯一变量名 |
 | 伪造图片外链 | `<image src="https://random.example/a.jpg"/>` | 使用绑定 `<image src={product.img}/>` 或 `<AsyncImage query="..."/>` |

@@ -293,8 +293,7 @@ function buildMdxSyntaxSection(isEn: boolean): string {
    \`\`\`
 2. **Interpolation & Safe Expressions**:
    - Use \`\${expr}\` inside prose and tag text; use \`{expr}\` for component props;
-   - Add \`key={item.id}\` on dynamic list items to preserve focus and DOM identity;
-   - Always put spaces around \`<\` in JS comparisons (\`a < b\`, never \`a<b\`).
+   - Add \`key={item.id}\` on dynamic list items to preserve focus and DOM identity.
 3. **Control Flow**:
    - Conditionals: \`{#if cond} ... {:else if cond2} ... {:else} ... {/if}\`
    - Loops: \`{#each list as item, i} ... {/each}\`
@@ -319,8 +318,7 @@ function buildMdxSyntaxSection(isEn: boolean): string {
 2. **插值与受限安全表达式**：
    - 在正文与标签子文本中使用 \`\${expr}\`（例如 \`¥\${total}\`）；
    - 在组件属性中使用 \`{expr}\`（例如 \`value={qty}\`、\`tone={active ? "active" : "ghost"}\`）；
-   - 动态列表排序/增删时可在组件上加 \`key={item.id}\`，保证输入框焦点与原地复用；
-   - 比较运算符 \`<\` 两侧**必须加空格**（写 \`a < b\`，不要写 \`a<b\`）。
+   - 动态列表排序/增删时可在组件上加 \`key={item.id}\`，保证输入框焦点与原地复用。
 3. **条件与列表**：
    - 条件渲染：\`{#if cond} ... {:else if cond2} ... {:else} ... {/if}\`
    - 列表渲染：\`{#each list as item, i} ... {/each}\`

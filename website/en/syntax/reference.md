@@ -138,7 +138,7 @@ const monthly = seats * unit
 
 - **Stable Keys**: `const [seats, setSeats] = useState(12)` automatically compiles with `{ key: "seats" }` so streaming recompilation and page reloads preserve user edits.
 - **No Conditional Hooks**: Never call `useState` or `useQuery` inside `{#if}` or `{#each}` (`validateMdx` flags `conditional_hook`).
-- **Spacing Around `<`**: Always put spaces around comparison `<` (write `a < b`, never `a<b`) so the scanner never confuses it with a JSX opening tag.
+- **Automatic `<` Disambiguation**: Comparisons without spaces (`a<b`, `a<box`) inside bare JS lines, `{#if ...}`, props `{expr}`, and `${expr}`/`{expr}` interpolations are automatically distinguished from JSX tags by the lexer.
 - **Fault Isolation (`__dilSafe`)**: Every expression is wrapped so a missing field degrades only that node instead of blanking the card.
 
 ### Live Demo: Local State, Derived Calculations & Streaming Replay

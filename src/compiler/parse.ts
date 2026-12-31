@@ -414,6 +414,30 @@ class Parser {
           continue;
         }
       }
+      // Protect `${...}` template interpolations inside paragraphs so `a<box>0` or HTML strings never trigger tag breaks
+      if (this.src[this.i] === "$" && this.src[this.i + 1] === "{") {
+        const end = matchBalanced(this.src, this.i + 1, "{", "}");
+        if (end > 0) {
+          chunks.push(this.src.slice(this.i, end));
+          this.i = end;
+          continue;
+        }
+      }
+      // Protect non-control `{expr}` interpolations inside paragraphs from triggering tag breaks
+      if (
+        this.src[this.i] === "{" &&
+        !this.startsWith("{@body") &&
+        !this.startsWith("{#") &&
+        !this.startsWith("{/") &&
+        !this.startsWith("{:")
+      ) {
+        const end = matchBalanced(this.src, this.i, "{", "}");
+        if (end > 0) {
+          chunks.push(this.src.slice(this.i, end));
+          this.i = end;
+          continue;
+        }
+      }
       if (
         this.looksLikeTag() ||
         this.looksLikeClosingTag() ||

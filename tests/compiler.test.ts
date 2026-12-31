@@ -89,3 +89,28 @@ test("preserves custom useState setter name and nested call parens in initial va
   assert.match(compiled.code, /const \[room, updateRoom\] = DIL\.useState\(String\("river"\), \{ key: "room" \}\)/);
   assert.doesNotThrow(() => new Function("DIL", "__dil", "GenUI", compiled.code));
 });
+
+test("disambiguates '<' comparisons without spaces in bare JS, control flow, props, and paragraph interpolations", () => {
+  const mdx = [
+    "const [a, setA] = useState(2)",
+    "const [box, setBox] = useState(5)",
+    "const [card, setCard] = useState(10)",
+    "const ok = a<box&&box<card",
+    "状态：\${a<box>0 ? \"bad\" : \"ok\"} / {a<card ? \"yes\" : \"no\"}",
+    "{#if a<box}",
+    "  <button disabled={a<card && card>1} onClick={() => setA(a<box ? a + 1 : 0)}>\${ok ? \"less\" : \"more\"}</button>",
+    "{/if}",
+  ].join("\n");
+
+  const compiled = compileDil(mdx, { format: "mdx" });
+  assert.deepEqual(compiled.diagnostics, []);
+  assert.deepEqual(compiled.recoveryDiagnostics, []);
+  assert.equal(compiled.repairedSource, mdx);
+  assert.doesNotThrow(() => new Function("DIL", "__dil", "GenUI", compiled.code));
+
+  // Bare JS line ending right at EOF with `<box` (no trailing newline, non-streaming) must not be treated as a JSX tag
+  const eofJs = "const [a, setA] = useState(1)\nconst [box, setBox] = useState(5)\nconst ok = a<box";
+  const repairedEof = repairPartial(eofJs, { implicitClose: true, streaming: false });
+  assert.equal(repairedEof.source, eofJs);
+  assert.deepEqual(repairedEof.diagnostics, []);
+});

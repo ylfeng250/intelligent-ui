@@ -95,7 +95,7 @@ All expressions are wrapped in `__dilSafe(() => (...), null)` at compile time: i
 | `prop={42}` / `prop={true}` / `prop={null}` | Number / boolean / null literal | `padding={4}` |
 | `prop={expr}` | Dynamic JS expression (sandbox-evaluated) | `value={seats}`, `onClick={() => setSeats(seats + 1)}` |
 
-> **Spacing rule for `<`**: Always put spaces around comparison `<` inside expressions (write `a < b`, never `a<b`) so it is never confused with a JSX opening tag.
+> **Automatic `<` disambiguation**: Comparison operators without spaces (such as `a<b` or `a<box`) inside bare JS declarations, `{#if ...}`, props `{expr}`, and `${expr}`/`{expr}` interpolations are automatically distinguished from JSX tags by the compiler.
 
 ---
 
