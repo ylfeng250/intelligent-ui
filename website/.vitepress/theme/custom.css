@@ -62,3 +62,264 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ==========================================================================
+ * Interactive <KinetUIDemo> Playground inside VitePress Docs
+ * ========================================================================== */
+.kui-demo {
+  margin: 20px 0 28px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 14px;
+  overflow: hidden;
+  background: var(--vp-c-bg-soft);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+.kui-demo-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+}
+
+.kui-demo-title-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.kui-demo-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+}
+
+.kui-demo-title {
+  font-size: 13.5px;
+  color: var(--vp-c-text-1);
+}
+
+.kui-demo-meta {
+  font-size: 12px;
+  color: var(--vp-c-text-3);
+}
+
+.kui-demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.kui-demo-btn {
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s, color 0.15s;
+}
+
+.kui-demo-btn:hover:not(:disabled) {
+  border-color: var(--vp-c-brand-1);
+  color: var(--vp-c-brand-1);
+}
+
+.kui-demo-btn.primary {
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-brand-1);
+}
+
+.kui-demo-btn.active {
+  border-color: #d97706;
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+
+.dark .kui-demo-btn.active {
+  color: #fbbf24;
+}
+
+.kui-demo-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.kui-demo-stage {
+  padding: 18px;
+  background: var(--vp-c-bg);
+}
+
+.kui-demo-surface {
+  color: var(--iui-ink);
+  font-family: var(--iui-font-sans);
+}
+
+/* Isolate KinetUI typography from VitePress .vp-doc heading/p/table overrides */
+.vp-doc .kui-demo-surface h1,
+.vp-doc .kui-demo-surface h2,
+.vp-doc .kui-demo-surface h3,
+.vp-doc .kui-demo-surface h4 {
+  margin: 0;
+  padding: 0;
+  border-top: 0;
+  letter-spacing: normal;
+}
+
+.vp-doc .kui-demo-surface p {
+  margin: 0;
+}
+
+.vp-doc .kui-demo-surface table {
+  margin: 0;
+}
+
+.vp-doc .kui-demo-surface ul,
+.vp-doc .kui-demo-surface ol {
+  margin: 0;
+  padding-left: 1.25em;
+}
+
+.kui-demo-toast {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+  color: var(--vp-c-text-1);
+  font-size: 12.5px;
+  font-family: var(--vp-font-family-mono);
+  word-break: break-all;
+}
+
+.kui-demo-error {
+  margin-top: 10px;
+  padding: 8px 12px;
+  border-radius: 9px;
+  border: 1px solid #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+  color: #dc2626;
+  font-size: 12.5px;
+}
+
+.kui-demo-inspector {
+  border-top: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-soft);
+}
+
+.kui-demo-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--vp-c-divider);
+  background: var(--vp-c-bg-alt);
+}
+
+.kui-demo-tab {
+  padding: 4px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+}
+
+.kui-demo-tab.active {
+  background: var(--vp-c-bg);
+  color: var(--vp-c-brand-1);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+.kui-demo-ops {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-family: var(--vp-font-family-mono);
+  color: var(--vp-c-text-3);
+}
+
+.kui-demo-pane {
+  padding: 10px 12px;
+}
+
+.kui-demo-editor {
+  display: block;
+  width: 100%;
+  min-height: 110px;
+  padding: 10px 12px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 9px;
+  background: var(--vp-c-bg);
+  color: var(--vp-c-text-1);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  resize: vertical;
+  tab-size: 2;
+}
+
+.kui-demo-editor:focus {
+  outline: none;
+  border-color: var(--vp-c-brand-1);
+}
+
+.kui-demo-pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--vp-c-bg);
+  border: 1px solid var(--vp-c-divider);
+  font-family: var(--vp-font-family-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.kui-demo-ok {
+  font-size: 12.5px;
+  color: #059669;
+  padding: 4px 2px;
+}
+
+.dark .kui-demo-ok {
+  color: #34d399;
+}
+
+.kui-demo-diags {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kui-demo-diags li {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.kui-demo-diags li.diag-error code {
+  color: #dc2626;
+}
+
+.kui-demo-diags li.diag-warning code {
+  color: #d97706;
+}
