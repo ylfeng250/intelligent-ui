@@ -11,6 +11,7 @@ export default defineConfig({
     ["meta", { name: "theme-color", content: "#0d9488" }],
   ],
   themeConfig: {
+    i18nRouting: false,
     logo: "/logo.svg",
     siteTitle: "KinetUI",
     search: {
