@@ -339,6 +339,21 @@ export function ChatWorkbench() {
     return () => observer.disconnect();
   }, [turns.length > 0, scheduleScrollToBottom]);
 
+  const setThinkingEnabled = useCallback((enabled: boolean) => {
+    setApiConfig((prev) => {
+      const next = { ...prev, enableThinking: enabled };
+      try {
+        if (localStorage.getItem(CONFIG_STORAGE_KEY)) {
+          localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(next));
+        }
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+    setDraftConfig((prev) => ({ ...prev, enableThinking: enabled }));
+  }, []);
+
   const openSettings = useCallback(() => {
     setDraftConfig(apiConfig);
     setTestResult(null);
@@ -732,6 +747,26 @@ export function ChatWorkbench() {
               onClick={() => setWireMode("mdx")}
             >
               零 JS 直传
+            </button>
+          </div>
+        </div>
+
+        <div className="rail-section">
+          <div className="rail-label">思考过程（Thinking）</div>
+          <div className="seg-control">
+            <button
+              type="button"
+              className={!apiConfig.enableThinking ? "active" : ""}
+              onClick={() => setThinkingEnabled(false)}
+            >
+              关闭（更快）
+            </button>
+            <button
+              type="button"
+              className={apiConfig.enableThinking ? "active" : ""}
+              onClick={() => setThinkingEnabled(true)}
+            >
+              开启思考
             </button>
           </div>
         </div>
@@ -1166,19 +1201,23 @@ export function ChatWorkbench() {
                   <span>启用演示商品/酒店 Function Calling 工具（不支持工具的模型可关闭）</span>
                 </label>
 
-                <label className="settings-check">
-                  <input
-                    type="checkbox"
-                    checked={draftConfig.sendThinkingParam}
-                    onChange={(e) =>
-                      setDraftConfig((prev) => ({ ...prev, sendThinkingParam: e.target.checked }))
-                    }
-                  />
-                  <span>透传 DeepSeek `thinking` 控制参数（仅 DeepSeek 接口需要）</span>
-                </label>
+                {draftConfig.preset !== "workers-ai" && (
+                  <label className="settings-check">
+                    <input
+                      type="checkbox"
+                      checked={draftConfig.sendThinkingParam}
+                      onChange={(e) =>
+                        setDraftConfig((prev) => ({ ...prev, sendThinkingParam: e.target.checked }))
+                      }
+                    />
+                    <span>透传 DeepSeek `thinking` 控制参数（仅 DeepSeek 接口需要）</span>
+                  </label>
+                )}
 
-                {draftConfig.sendThinkingParam && (
-                  <label className="settings-check indent">
+                {(draftConfig.preset === "workers-ai" || draftConfig.sendThinkingParam) && (
+                  <label
+                    className={`settings-check ${draftConfig.preset !== "workers-ai" ? "indent" : ""}`}
+                  >
                     <input
                       type="checkbox"
                       checked={draftConfig.enableThinking}
@@ -1186,7 +1225,7 @@ export function ChatWorkbench() {
                         setDraftConfig((prev) => ({ ...prev, enableThinking: e.target.checked }))
                       }
                     />
-                    <span>开启深度思考（关闭时首帧延迟最低）</span>
+                    <span>开启深度思考（关闭时首帧延迟最低、更省额度）</span>
                   </label>
                 )}
               </div>

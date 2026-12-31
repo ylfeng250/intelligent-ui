@@ -262,7 +262,9 @@ export async function POST(req: NextRequest) {
           messages: [{ role: "user", content: "Reply with OK" }],
           max_tokens: 16,
           stream: false,
-          ...(model === "@cf/qwen/qwen3.8-27b" ? { reasoning_effort: "low" } : {}),
+          ...(model === "@cf/qwen/qwen3.8-27b"
+            ? { chat_template_kwargs: { enable_thinking: false } }
+            : {}),
         });
         return new Response(
           JSON.stringify({ ok: true, model, latencyMs: Date.now() - t0 }),
@@ -415,7 +417,7 @@ export async function POST(req: NextRequest) {
           if (delta) {
             sawOpenAiDelta = true;
             const reasoningDelta = delta.reasoning_content || delta.reasoning;
-            if (reasoningDelta) send({ type: "thinking", delta: reasoningDelta });
+            if (enableThinking && reasoningDelta) send({ type: "thinking", delta: reasoningDelta });
             if (delta.tool_calls?.length) {
               delta.tool_calls.forEach((tc, fallbackIdx) => {
                 const idx = typeof tc.index === "number" ? tc.index : fallbackIdx;
@@ -439,7 +441,7 @@ export async function POST(req: NextRequest) {
           if (sawOpenAiDelta) return;
 
           if (msg) {
-            if (msg.reasoning_content) send({ type: "thinking", delta: msg.reasoning_content });
+            if (enableThinking && msg.reasoning_content) send({ type: "thinking", delta: msg.reasoning_content });
             if (msg.tool_calls?.length) {
               msg.tool_calls.forEach((tc, idx) => {
                 toolCallMap.set(idx, {
@@ -457,7 +459,7 @@ export async function POST(req: NextRequest) {
           }
 
           // Legacy Workers AI SSE / JSON shape: { response: string, tool_calls?: [...] }
-          if (typeof parsed.reasoning_content === "string" && parsed.reasoning_content) {
+          if (enableThinking && typeof parsed.reasoning_content === "string" && parsed.reasoning_content) {
             send({ type: "thinking", delta: parsed.reasoning_content });
           }
           if (Array.isArray(parsed.tool_calls)) {
@@ -505,12 +507,17 @@ export async function POST(req: NextRequest) {
         };
 
         if (useWorkersAi && workersAi) {
+          const isQwenReasoning = model === "@cf/qwen/qwen3.8-27b";
           const makeAiInput = (withTools: boolean): Record<string, unknown> => ({
             messages,
             stream: true,
             temperature: 0.3,
             max_tokens: 2048,
-            ...(model === "@cf/qwen/qwen3.8-27b" ? { reasoning_effort: "low" } : {}),
+            ...(isQwenReasoning
+              ? enableThinking
+                ? { chat_template_kwargs: { enable_thinking: true }, reasoning_effort: "low" }
+                : { chat_template_kwargs: { enable_thinking: false } }
+              : {}),
             ...(withTools ? { tools: activeTools, tool_choice: "auto" } : {}),
           });
 
