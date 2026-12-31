@@ -278,7 +278,17 @@
   flex-direction: column;
   gap: 12px;
 }
-.dil-form.is-disabled { opacity: 0.6; pointer-events: none; }
+.dil-form-fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+.dil-form.is-disabled { opacity: 0.72; }
+.dil-root.dil-readonly { opacity: 0.88; }
 .dil-list[data-ordered="true"] { list-style-type: decimal; }
 .dil-field-msg {
   font-size: 12px;
@@ -296,7 +306,12 @@
 .dil-btn:disabled,
 .dil-choice-chip:disabled,
 .dil-input:disabled,
-.dil-select:disabled {
+.dil-select:disabled,
+.dil-tab:disabled,
+.dil-slider input:disabled,
+.dil-toggle input:disabled,
+.dil-form-fieldset:disabled .dil-toggle,
+.dil-form-fieldset:disabled .dil-slider {
   opacity: 0.55;
   cursor: not-allowed;
   transform: none;

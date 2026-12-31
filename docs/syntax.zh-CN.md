@@ -181,7 +181,7 @@ const total = seats * unit
 
 | 组件 | 自闭合 | 属性（Props） | 说明 |
 | --- | --- | --- | --- |
-| `<button>` | 否 | `onClick: () => void`, `block?: boolean`, `tone?: buttonTone`, `submit?: boolean` | 按钮或选项芯片（`tone="active"` 表示当前选中 SKU） |
+| `<button>` | 否 | `onClick: () => void`, `block?: boolean`, `tone?: buttonTone`, `submit?: boolean`, `disabled?: boolean`, `once?: boolean`, `loading?: boolean`, `confirm?: string` | 按钮或选项芯片；`once` 支持一次性点击后自动禁用并持久化（校验或动作失败自动解锁重试） |
 | `<slider/>` | 是 | `min?: number = 0`, `max?: number = 100`, `step?: number = 1`, `value: number`, `onChange: (v: number) => void`, `label?: string` | 连续数值滑块，原地 DOM 更新不闪烁 |
 | `<switch/>` | 是 | `checked: boolean`, `onChange: (v: boolean) => void`, `label?: string` | 整行左右分布滑动开关（优惠券、延保、设置项） |
 | `<checkbox/>` | 是 | `checked: boolean`, `onChange: (v: boolean) => void`, `label?: string` | 复选框 |
@@ -189,7 +189,7 @@ const total = seats * unit
 | `<select/>` | 是 | `value: string`, `onChange: (v: string) => void`, `options: (string \| { label, value })[]`, `label?: string` | 下拉选择器 |
 | `<choices/>` | 是 | `options: (string \| { label, value })[]`, `value: string \| string[]`, `onChange`, `multiple?: boolean`, `label?: string` | 单选/多选选项芯片组（对应 A2UI `MultipleChoice`） |
 | `<datetime/>` | 是 | `value: string`, `onChange: (v: string) => void`, `mode?: "date" \| "time" \| "datetime"`, `label?: string`, `min?: string`, `max?: string` | 日期/时间选择器（对应 A2UI `DateTimeInput`） |
-| `<form>` | 否 | `onSubmit?: () => void` | 表单容器 |
+| `<form>` | 否 | `onSubmit?: () => void`, `disabled?: boolean`, `lockOnSubmit?: boolean` | 原生语义表单容器（底层通过 `<fieldset disabled>` 真禁用全子树；`lockOnSubmit` 提交成功后保留原值并自动锁定整张表单） |
 
 ### 数据展示（Data Display）
 

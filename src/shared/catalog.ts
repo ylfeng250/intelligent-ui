@@ -256,13 +256,14 @@ export const CATALOG: ComponentCatalog = {
       tone: str("按钮视觉样式，active 常用于选中态 SKU 芯片", DESIGN_TOKENS.buttonTones),
       submit: bool("作为表单提交按钮"),
       disabled: bool("禁用状态"),
+      once: bool("一次性按钮：触发成功后自动禁用并持久化，防止重复操作（若关联动作失败会自动解锁重试）"),
       loading: bool("加载/提交中状态（自动禁用防连点）"),
       confirm: str("点击后二次确认提示文案"),
       ariaLabel: str("无障碍按钮说明"),
     },
     allowChildren: true,
     category: "input",
-    description: "交互按钮或选项芯片；纯本地状态切换不触发模型调用。",
+    description: "交互按钮或选项芯片；纯本地状态切换不触发模型调用；关键单次操作可加 once。",
     example: `<button tone={tab === "a" ? "active" : "ghost"} onClick={() => setTab("a")}>选项 A</button>`,
   },
   checkbox: {
@@ -369,11 +370,12 @@ export const CATALOG: ComponentCatalog = {
   form: {
     props: {
       onSubmit: fn("提交回调 () => void"),
-      disabled: bool("整表禁用状态"),
+      disabled: bool("整表禁用状态（通过原生 fieldset 禁用全部子控件并保留原值）"),
+      lockOnSubmit: bool("提交后整表锁定：通过校验并提交成功后保留原值并自动永久禁用整张表单（失败自动解锁重试）"),
     },
     allowChildren: true,
     category: "input",
-    description: "原生语义表单容器，支持 <button submit> 与回车校验提交。",
+    description: "原生语义表单容器，支持 <button submit>、回车校验提交以及 lockOnSubmit 提交后锁定。",
   },
   table: {
     props: {

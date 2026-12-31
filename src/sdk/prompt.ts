@@ -302,9 +302,11 @@ function buildMdxSyntaxSection(isEn: boolean): string {
    - Never emit raw HTML tags outside the catalog (\`<div>\`, \`<span>\`, \`<style>\`, \`<script>\`);
    - Never reference \`fetch\`, \`import()\`, \`window\`, \`self\`, \`document\`, \`postMessage\`, \`localStorage\`;
    - **Never call \`GenUI.*\` actions directly during render** — host actions only fire inside user-gesture handlers (\`onClick\`, \`onSubmit\`).
-5. **Design Tokens & Declarative Form Validation**:
+5. **Design Tokens, Declarative Validation & One-Shot Locking**:
    - Spacing unit: \`1 = ${DESIGN_TOKENS.spacingUnitPx}px\` (cards: \`padding={3}\` or \`4\`, \`gap={2}\` or \`3\`);
-   - Validate forms declaratively with \`const check = GenUI.validate({ email, seats }, { email: { required: true, email: true }, seats: { min: 1, max: 50 } })\` and pass \`{ validate: check }\` to \`GenUI.<action>(payload, { validate: check })\` to block invalid submissions automatically.`;
+   - Validate forms declaratively with \`const check = GenUI.validate({ email, seats }, { email: { required: true, email: true }, seats: { min: 1, max: 50 } })\` and pass \`{ validate: check }\` to \`GenUI.<action>(payload, { validate: check })\` to block invalid submissions automatically;
+   - For single-use confirmations/approvals/claims, add \`once\` on \`<button once onClick={...}>\` — it disables and persists automatically on success (and auto-unlocks if validation or the host action fails);
+   - For forms that must preserve submitted values and prevent duplicate submissions, add \`lockOnSubmit\` on \`<form lockOnSubmit onSubmit={...}>\` — after validation passes and submission succeeds, the entire form locks natively while preserving all field values across reloads.`;
   }
   return `## 二、流式优先的 MDX 语法规范（务必严格遵守）
 1. **状态与派生变量前置**：把 \`useState\`、\`useQuery\` 与顶层派生计算放在 JSX 组件**之前**，每个语句严格独占一行（不要跨行写多行对象或函数块）：
@@ -326,9 +328,11 @@ function buildMdxSyntaxSection(isEn: boolean): string {
    - 严禁在目录之外输出原始 HTML（如 \`<div>\`、\`<span>\`、\`<style>\`、\`<script>\`）；
    - 严禁在表达式中调用 \`fetch\`、\`import()\`、\`window\`、\`self\`、\`document\`、\`postMessage\`、\`localStorage\`；
    - **严禁在渲染正文或顶层表达式中直接调用 \`GenUI.*\` 动作**——所有 \`GenUI.*\` 只能写在 \`onClick\` / \`onSubmit\` 等用户手势事件回调内部。
-5. **强默认值、设计令牌与声明式表单校验**：
+5. **强默认值、设计令牌、声明式表单校验与防重复提交锁定**：
    - 间距刻度 \`1 = ${DESIGN_TOKENS.spacingUnitPx}px\`（卡片推荐 \`padding={3}\` 或 \`padding={4}\`，\`gap={2}\` 或 \`gap={3}\`）；
-   - 表单控件原生支持 \`required\`、\`disabled\`、\`error\`、\`helperText\`；复杂表单可用 \`const check = GenUI.validate({ email, qty }, { email: { required: true, email: true }, qty: { min: 1 } })\` 集中校验，并在提交时传 \`GenUI.submit(payload, { validate: check })\` 自动拦截非法提交。`;
+   - 表单控件原生支持 \`required\`、\`disabled\`、\`error\`、\`helperText\`；复杂表单可用 \`const check = GenUI.validate({ email, qty }, { email: { required: true, email: true }, qty: { min: 1 } })\` 集中校验，并在提交时传 \`GenUI.submit(payload, { validate: check })\` 自动拦截非法提交；
+   - 一次性审批/确认/领券按钮请直接写 \`<button once onClick={...}>\`，执行成功后会自动禁用并持久化（若校验或宿主动作失败会自动解锁允许重试）；
+   - 提交后需保留原值且禁止重复提交的表单请直接写 \`<form lockOnSubmit onSubmit={...}>\`，通过校验并提交成功后自动锁定整张表单的全部控件且刷新后仍保持锁定。`;
 }
 
 function buildDilSyntaxSection(isEn: boolean): string {
@@ -436,7 +440,7 @@ function buildActionsAndSnapshotsSection(actions: ActionDoc[], isEn: boolean): s
 - **Local state first**: SKU switches, sliders, coupons, filters, and quantity counters must update local \`useState\` with 0 LLM calls.
 - **Allowed Host Actions (user-gesture callbacks only)**:
 ${actionLines}
-  - Reactive action status: use \`GenUI.isPending("name")\`, \`GenUI.status("name")\` (\`"idle" | "pending" | "ok" | "error"\`), \`GenUI.result("name")\`, and \`GenUI.error("name")\` with \`<button loading={GenUI.isPending("...")}>\`.
+  - Reactive action status & idempotency: use \`GenUI.isPending("name")\`, \`GenUI.status("name")\` (\`"idle" | "pending" | "ok" | "error"\`, persisted on \`"ok"\`), \`GenUI.result("name")\`, and \`GenUI.error("name")\` with \`<button loading={GenUI.isPending("...")}>\`; pass \`{ idempotencyKey: "..." }\` on sensitive writes to block duplicate submissions across pending and completed states.
 - **Multi-turn state & binding facts**:
   - \`<genui_state_snapshots>\` holds only user-modified (dirty), non-sensitive state values from previous cards;
   - \`<genui_binding_facts>\` preserves authoritative tool bindings from earlier turns so follow-up answers stay accurate.`;
@@ -446,7 +450,7 @@ ${actionLines}
 - **本地交互优先**：切换 SKU、拖滑块、勾选优惠、筛选排序、加减数量全部修改本地 \`useState\`，**不要**为这些交互触发 \`GenUI.issueNewTurn\`。
 - **可用宿主动作（仅限用户点击/提交回调内触发）**：
 ${actionLines}
-  - 异步动作状态查询：可通过 \`GenUI.isPending("动作名")\`、\`GenUI.status("动作名")\`（\`"idle" | "pending" | "ok" | "error"\`）、\`GenUI.result("动作名")\`、\`GenUI.error("动作名")\` 配合 \`<button loading={GenUI.isPending("...")}>\` 展示提交中与完成反馈。
+  - 异步动作状态查询与防重复提交：可通过 \`GenUI.isPending("动作名")\`、\`GenUI.status("动作名")\`（\`"idle" | "pending" | "ok" | "error"\`，成功态 \`"ok"\` 会随视图状态持久化）、\`GenUI.result("动作名")\`、\`GenUI.error("动作名")\` 配合 \`<button loading={GenUI.isPending("...")}>\` 展示提交中与完成反馈；对关键写操作可传 \`{ idempotencyKey: "..." }\` 彻底防止进行中或已完成后的重复提交。
 - **读取用户修改过的交互状态（\`genui_state_snapshots\`）与历史绑定真值（\`genui_binding_facts\`）**：
   - \`<genui_state_snapshots>\` 仅包含用户在历史卡片中**实际交互修改过**的非敏感状态值（密码与敏感字段已自动脱敏剔除）；
   - \`<genui_binding_facts>\` 保存了历史轮次工具注入的权威数据真值（如价格、房态、SKU 明细），回答后续追问时请结合两者精确计算，切勿凭空编造数字。`;
@@ -589,6 +593,7 @@ export function buildModelMessages(
     const dirtyMeta = !options.includeUnmodifiedDefaults ? STATE_DIRTY_META.get(raw) : undefined;
     const clean: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(raw)) {
+      if (k.startsWith("__iui_")) continue;
       if (dirtyMeta && !dirtyMeta.has(k)) continue;
       if (!options.allowSensitiveKeyNames && SENSITIVE_KEY_NAME_RE.test(k)) continue;
       clean[k] = v;

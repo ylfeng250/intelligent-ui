@@ -181,7 +181,7 @@ The built-in catalog covers all 18 Google A2UI Basic Catalog primitives plus e-c
 
 | Component | Self-Closing | Props | Description |
 | --- | --- | --- | --- |
-| `<button>` | No | `onClick: () => void`, `block?: boolean`, `tone?: buttonTone`, `submit?: boolean` | Button or selectable option chip (`tone="active"` for selected SKU) |
+| `<button>` | No | `onClick: () => void`, `block?: boolean`, `tone?: buttonTone`, `submit?: boolean`, `disabled?: boolean`, `once?: boolean`, `loading?: boolean`, `confirm?: string` | Button or selectable option chip; `once` locks and persists after a successful click (auto-unlocks on validation/action failure) |
 | `<slider/>` | Yes | `min?: number = 0`, `max?: number = 100`, `step?: number = 1`, `value: number`, `onChange: (v: number) => void`, `label?: string` | Range slider with flicker-free in-place updates |
 | `<switch/>` | Yes | `checked: boolean`, `onChange: (v: boolean) => void`, `label?: string` | Full-row toggle switch (coupons, add-ons, settings) |
 | `<checkbox/>` | Yes | `checked: boolean`, `onChange: (v: boolean) => void`, `label?: string` | Checkbox |
@@ -189,7 +189,7 @@ The built-in catalog covers all 18 Google A2UI Basic Catalog primitives plus e-c
 | `<select/>` | Yes | `value: string`, `onChange: (v: string) => void`, `options: (string \| { label, value })[]`, `label?: string` | Dropdown selector |
 | `<choices/>` | Yes | `options: (string \| { label, value })[]`, `value: string \| string[]`, `onChange`, `multiple?: boolean`, `label?: string` | Single- or multi-select chip group (A2UI `MultipleChoice`) |
 | `<datetime/>` | Yes | `value: string`, `onChange: (v: string) => void`, `mode?: "date" \| "time" \| "datetime"`, `label?: string`, `min?: string`, `max?: string` | Date / time picker (A2UI `DateTimeInput`) |
-| `<form>` | No | `onSubmit?: () => void` | Form container |
+| `<form>` | No | `onSubmit?: () => void`, `disabled?: boolean`, `lockOnSubmit?: boolean` | Native semantic form container (uses `<fieldset disabled>` for true subtree lock; `lockOnSubmit` preserves values and locks after submission succeeds) |
 
 ### Data Display
 

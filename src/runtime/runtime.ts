@@ -63,6 +63,27 @@ type QueryTrack = {
 };
 
 const MAX_QUERIES_PER_RENDER = 16;
+const INTERNAL_LOCKS_KEY = "__iui_locks";
+const INTERNAL_ACTIONS_KEY = "__iui_actions";
+const INTERNAL_IDEM_KEY = "__iui_idem";
+
+type PersistedActionRecord = {
+  status: "ok";
+  actionId?: string;
+  idempotencyKey?: string;
+  result?: unknown;
+};
+
+type LockMeta = {
+  lockKey: string;
+  kind: "button-once" | "form-lock";
+};
+
+type ActiveDispatchTracker = {
+  pendingActionIds: Set<string>;
+  validationFailed: boolean;
+  failed: boolean;
+};
 
 export function createRuntime(hooks: RuntimeHooks) {
   const surfaceId = hooks.surfaceId ?? "surface";
@@ -86,16 +107,54 @@ export function createRuntime(hooks: RuntimeHooks) {
   let fnSeq = 0;
   const fns = new Map<number, (...args: unknown[]) => unknown>();
   const nodePropFn = new Map<string, { fnId: number; sig: string }>();
+  const fnLockMeta = new Map<number, LockMeta>();
+  const lockedKeys = new Set<string>();
+  const pendingLocks = new Map<string, Set<string>>();
 
   let hookCursor = 0;
   let rendering = false;
   let pendingRerender = false;
   let inUserDispatch = false;
+  let activeDispatchTracker: ActiveDispatchTracker | null = null;
   let actionSeq = 0;
   let querySeq = 0;
   let queriesEmittedThisRender = 0;
   const actionStates = new Map<string, ActionTrack>();
+  const pendingIdemKeys = new Map<string, string>();
+  const completedIdemKeys = new Map<string, string>();
+  const actionIdToIdem = new Map<string, string>();
   const queryStates = new Map<string, QueryTrack>();
+
+  const syncInternalPersistence = () => {
+    if (lockedKeys.size > 0) {
+      state.set(INTERNAL_LOCKS_KEY, Array.from(lockedKeys));
+      dirtyKeys.add(INTERNAL_LOCKS_KEY);
+    }
+    const persistedActions: Record<string, PersistedActionRecord> = {};
+    for (const [name, entry] of actionStates.entries()) {
+      if (entry.status === "ok") {
+        persistedActions[name] = {
+          status: "ok",
+          ...(entry.actionId ? { actionId: entry.actionId } : {}),
+          ...(entry.idempotencyKey ? { idempotencyKey: entry.idempotencyKey } : {}),
+          ...(entry.result !== undefined ? { result: entry.result } : {}),
+        };
+      }
+    }
+    if (Object.keys(persistedActions).length > 0) {
+      state.set(INTERNAL_ACTIONS_KEY, persistedActions);
+      dirtyKeys.add(INTERNAL_ACTIONS_KEY);
+    }
+    if (completedIdemKeys.size > 0) {
+      state.set(INTERNAL_IDEM_KEY, Object.fromEntries(completedIdemKeys.entries()));
+      dirtyKeys.add(INTERNAL_IDEM_KEY);
+    }
+  };
+
+  const commitLock = (lockKey: string) => {
+    lockedKeys.add(lockKey);
+    syncInternalPersistence();
+  };
 
   const registerUseQuery = (
     rawName: unknown,
@@ -247,6 +306,7 @@ export function createRuntime(hooks: RuntimeHooks) {
       return undefined;
     }
     if (opts?.validate && opts.validate.valid === false) {
+      if (activeDispatchTracker) activeDispatchTracker.validationFailed = true;
       actionStates.set(name, {
         status: "error",
         error: opts.validate.firstError ?? "Validation failed",
@@ -254,13 +314,12 @@ export function createRuntime(hooks: RuntimeHooks) {
       rerender();
       return undefined;
     }
-    const existing = actionStates.get(name);
-    if (
-      existing?.status === "pending" &&
-      opts?.idempotencyKey &&
-      existing.idempotencyKey === opts.idempotencyKey
-    ) {
-      return existing.actionId;
+    const idemKey = opts?.idempotencyKey ? String(opts.idempotencyKey) : undefined;
+    if (idemKey) {
+      const inFlightId = pendingIdemKeys.get(idemKey);
+      if (inFlightId) return inFlightId;
+      const doneId = completedIdemKeys.get(idemKey);
+      if (doneId) return doneId;
     }
 
     const normalizedPayload =
@@ -278,9 +337,17 @@ export function createRuntime(hooks: RuntimeHooks) {
       seq,
       timestamp: Date.now(),
       userGesture: true,
-      ...(opts?.idempotencyKey ? { idempotencyKey: String(opts.idempotencyKey) } : {}),
+      ...(idemKey ? { idempotencyKey: idemKey } : {}),
       ...(opts?.confirm ? { confirm: String(opts.confirm) } : {}),
     };
+
+    if (idemKey) {
+      pendingIdemKeys.set(idemKey, actionId);
+      actionIdToIdem.set(actionId, idemKey);
+    }
+    if (activeDispatchTracker) {
+      activeDispatchTracker.pendingActionIds.add(actionId);
+    }
 
     actionStates.set(name, {
       status: "pending",
@@ -426,29 +493,83 @@ export function createRuntime(hooks: RuntimeHooks) {
     hostId: number,
     nodeType: string,
     props: Record<string, unknown>,
+    nodeKey: string,
   ): Record<string, unknown> {
     detectSensitiveInputBinding(nodeType, props);
     const out: Record<string, unknown> = {};
+    const registerFn = (
+      propName: string,
+      fn: (...args: unknown[]) => unknown,
+      fallbackSig: string,
+      lockMeta?: LockMeta,
+    ): { __fn: number } => {
+      const slot = `${hostId}:${propName}`;
+      const sig = getCallableSourceTag(fn) ?? fallbackSig;
+      const prev = nodePropFn.get(slot);
+      let fnId: number;
+      if (prev && prev.sig === sig) {
+        fnId = prev.fnId;
+      } else {
+        if (prev) {
+          fns.delete(prev.fnId);
+          fnLockMeta.delete(prev.fnId);
+        }
+        fnId = fnSeq++;
+        nodePropFn.set(slot, { fnId, sig });
+      }
+      fns.set(fnId, fn);
+      if (lockMeta) fnLockMeta.set(fnId, lockMeta);
+      else fnLockMeta.delete(fnId);
+      return { __fn: fnId };
+    };
+
+    let buttonOnceLock: LockMeta | undefined;
+    let formLock: LockMeta | undefined;
+
+    if (nodeType === "button" && Boolean(props.once)) {
+      buttonOnceLock = { lockKey: `btn:${nodeKey}`, kind: "button-once" };
+    } else if (nodeType === "form" && Boolean(props.lockOnSubmit)) {
+      formLock = { lockKey: `form:${nodeKey}`, kind: "form-lock" };
+    }
+
     for (const [k, v] of Object.entries(props)) {
       if (k === "sensitive") continue;
       if (typeof v === "function") {
-        const slot = `${hostId}:${k}`;
-        const sig = getCallableSourceTag(v) ?? `${nodeType}.${k}`;
-        const prev = nodePropFn.get(slot);
-        let fnId: number;
-        if (prev && prev.sig === sig) {
-          fnId = prev.fnId;
-        } else {
-          if (prev) fns.delete(prev.fnId);
-          fnId = fnSeq++;
-          nodePropFn.set(slot, { fnId, sig });
-        }
-        fns.set(fnId, v as (...args: unknown[]) => unknown);
-        out[k] = { __fn: fnId };
+        const lockMeta =
+          k === "onClick" && buttonOnceLock
+            ? buttonOnceLock
+            : k === "onSubmit" && formLock
+              ? formLock
+              : undefined;
+        out[k] = registerFn(k, v as (...args: unknown[]) => unknown, `${nodeType}.${k}`, lockMeta);
       } else {
         out[k] = v;
       }
     }
+
+    if (buttonOnceLock) {
+      if (!out.onClick) {
+        out.onClick = registerFn("onClick", () => undefined, `button.once.noop:${nodeKey}`, buttonOnceLock);
+      }
+      const isPending = pendingLocks.has(buttonOnceLock.lockKey);
+      const isLocked = lockedKeys.has(buttonOnceLock.lockKey);
+      if (isPending || isLocked) {
+        out.disabled = true;
+      }
+      if (isPending && out.loading == null) {
+        out.loading = true;
+      }
+    }
+
+    if (formLock) {
+      if (!out.onSubmit) {
+        out.onSubmit = registerFn("onSubmit", () => undefined, `form.lock.noop:${nodeKey}`, formLock);
+      }
+      if (pendingLocks.has(formLock.lockKey) || lockedKeys.has(formLock.lockKey)) {
+        out.disabled = true;
+      }
+    }
+
     return out;
   }
 
@@ -457,6 +578,7 @@ export function createRuntime(hooks: RuntimeHooks) {
     for (const [slot, entry] of nodePropFn.entries()) {
       if (slot.startsWith(prefix)) {
         fns.delete(entry.fnId);
+        fnLockMeta.delete(entry.fnId);
         nodePropFn.delete(slot);
       }
     }
@@ -472,7 +594,7 @@ export function createRuntime(hooks: RuntimeHooks) {
       id,
       key: node.key,
       type: node.type,
-      props: serializeProps(id, node.type, node.props),
+      props: serializeProps(id, node.type, node.props, node.key),
       children: [],
     };
     if (node.type === "text" && !node.children.some((c) => typeof c === "object" && c !== null)) {
@@ -692,24 +814,93 @@ export function createRuntime(hooks: RuntimeHooks) {
     dispatch(fnId: number, args: unknown[]) {
       const fn = fns.get(fnId);
       if (!fn) return;
+      const lockMeta = fnLockMeta.get(fnId);
+      if (lockMeta && (lockedKeys.has(lockMeta.lockKey) || pendingLocks.has(lockMeta.lockKey))) {
+        return;
+      }
       const prevDispatch = inUserDispatch;
+      const prevTracker = activeDispatchTracker;
+      const tracker: ActiveDispatchTracker | null = lockMeta
+        ? { pendingActionIds: new Set(), validationFailed: false, failed: false }
+        : null;
       inUserDispatch = true;
+      activeDispatchTracker = tracker;
+      let threw = false;
       try {
         fn(...args);
       } catch (error) {
+        threw = true;
         hooks.onError?.(error instanceof Error ? error.message : String(error));
       } finally {
+        activeDispatchTracker = prevTracker;
         inUserDispatch = prevDispatch;
+      }
+
+      if (lockMeta && tracker && !threw && !tracker.validationFailed && !tracker.failed) {
+        if (tracker.pendingActionIds.size > 0) {
+          pendingLocks.set(lockMeta.lockKey, new Set(tracker.pendingActionIds));
+          rerender();
+        } else {
+          commitLock(lockMeta.lockKey);
+          rerender();
+        }
       }
     },
     resolveActionResult(payload: ActionResultPayload) {
       if (!payload || !payload.name) return;
+      const prevEntry = actionStates.get(payload.name);
+      const idemKey =
+        (payload.actionId ? actionIdToIdem.get(payload.actionId) : undefined) ??
+        prevEntry?.idempotencyKey;
+
+      if (payload.actionId) {
+        actionIdToIdem.delete(payload.actionId);
+      }
+      if (idemKey) {
+        pendingIdemKeys.delete(idemKey);
+        if (payload.status === "ok") {
+          completedIdemKeys.set(idemKey, payload.actionId ?? `${payload.name}:ok`);
+        }
+      }
+
       actionStates.set(payload.name, {
         status: payload.status,
         actionId: payload.actionId,
+        idempotencyKey: idemKey,
         result: payload.result,
         error: payload.error,
       });
+
+      if (
+        activeDispatchTracker &&
+        payload.actionId &&
+        activeDispatchTracker.pendingActionIds.has(payload.actionId)
+      ) {
+        activeDispatchTracker.pendingActionIds.delete(payload.actionId);
+        if (payload.status !== "ok") {
+          activeDispatchTracker.failed = true;
+        }
+      }
+
+      if (payload.actionId) {
+        for (const [lockKey, waitingIds] of Array.from(pendingLocks.entries())) {
+          if (!waitingIds.has(payload.actionId)) continue;
+          if (payload.status === "ok") {
+            waitingIds.delete(payload.actionId);
+            if (waitingIds.size === 0) {
+              pendingLocks.delete(lockKey);
+              commitLock(lockKey);
+            }
+          } else {
+            // Action failed or was cancelled: automatically unlock so the user can fix & retry
+            pendingLocks.delete(lockKey);
+          }
+        }
+      }
+
+      if (payload.status === "ok") {
+        syncInternalPersistence();
+      }
       rerender();
     },
     resolveQueryResult(payload: QueryResultPayload) {
@@ -736,7 +927,13 @@ export function createRuntime(hooks: RuntimeHooks) {
       setterNameToKey.clear();
       fns.clear();
       nodePropFn.clear();
+      fnLockMeta.clear();
+      lockedKeys.clear();
+      pendingLocks.clear();
       actionStates.clear();
+      pendingIdemKeys.clear();
+      completedIdemKeys.clear();
+      actionIdToIdem.clear();
       queryStates.clear();
       prevTree = null;
       lastProgram = "";
@@ -755,6 +952,44 @@ export function createRuntime(hooks: RuntimeHooks) {
     restoreState(next: Record<string, unknown>) {
       for (const [key, value] of Object.entries(next ?? {})) {
         if (sensitiveKeys.has(key)) continue;
+        if (key === INTERNAL_LOCKS_KEY && Array.isArray(value)) {
+          for (const item of value) {
+            if (typeof item === "string" && item) lockedKeys.add(item);
+          }
+          state.set(key, Array.from(lockedKeys));
+          dirtyKeys.add(key);
+          continue;
+        }
+        if (key === INTERNAL_ACTIONS_KEY && value && typeof value === "object" && !Array.isArray(value)) {
+          for (const [actionName, rawRec] of Object.entries(value as Record<string, unknown>)) {
+            if (!rawRec || typeof rawRec !== "object") continue;
+            const rec = rawRec as PersistedActionRecord;
+            if (rec.status === "ok") {
+              actionStates.set(actionName, {
+                status: "ok",
+                actionId: rec.actionId,
+                idempotencyKey: rec.idempotencyKey,
+                result: rec.result,
+              });
+              if (rec.idempotencyKey) {
+                completedIdemKeys.set(rec.idempotencyKey, rec.actionId ?? `${actionName}:ok`);
+              }
+            }
+          }
+          state.set(key, value);
+          dirtyKeys.add(key);
+          continue;
+        }
+        if (key === INTERNAL_IDEM_KEY && value && typeof value === "object" && !Array.isArray(value)) {
+          for (const [idemKey, actionId] of Object.entries(value as Record<string, unknown>)) {
+            if (typeof actionId === "string" && actionId) {
+              completedIdemKeys.set(idemKey, actionId);
+            }
+          }
+          state.set(key, value);
+          dirtyKeys.add(key);
+          continue;
+        }
         state.set(key, value);
         dirtyKeys.add(key);
       }

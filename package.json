@@ -1,6 +1,6 @@
 {
   "name": "kinetui",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "KinetUI — Streaming Markdown/MDX generative UI protocol & zero-eval sandbox SDK.",
   "license": "MIT",
   "homepage": "https://ui.hopev5.com",

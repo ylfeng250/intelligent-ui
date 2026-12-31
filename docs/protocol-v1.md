@@ -72,7 +72,11 @@ Supports primitive types (`string`, `number`, `boolean`, `function`), structured
   };
   ```
 - **Schema & Allowlist Gate**: When `SurfaceOptions.actions` (`ActionCatalog`) is supplied, unknown action names or payloads failing `ActionSchema.payload` are rejected before `onAction` runs, returning `{ status: "error", error }` to the sandbox.
-- **Reactive Status**: Inside MDX, `GenUI.isPending(name)`, `GenUI.status(name)`, `GenUI.result(name)`, and `GenUI.error(name)` update reactively when the host resolves or rejects `onAction`.
+- **Reactive Status & Persistent Idempotency**: Inside MDX, `GenUI.isPending(name)`, `GenUI.status(name)`, `GenUI.result(name)`, and `GenUI.error(name)` update reactively when the host resolves or rejects `onAction`. Completed (`"ok"`) action statuses and `idempotencyKey` records persist through `stateAdapter` / `IntelligentUIArchive.viewState` — blocking duplicate calls for both `"pending"` and `"ok"` states across page reloads (while permitting retry after `"error"` or `"cancelled"`).
+- **Declarative One-Shot Locking & Read-Only Surfaces**:
+  - `<button once>` automatically disables while its triggered action is in flight and persists a permanent lock on success (auto-unlocking on validation or host error).
+  - `<form lockOnSubmit>` validates, preserves all field values, and locks the entire form via a native `<fieldset disabled>` on success (auto-unlocking on validation or host error) and persists across reloads.
+  - Hosts can freeze any surface (e.g., historical turns or archived forms) via `SurfaceOptions.readOnly` or `surface.setReadOnly(true)` / `surface.loadArchive(archive, { readOnly: true })`. Internal lock/idempotency keys (`__iui_*`) are persisted with `viewState` and automatically stripped from `<genui_state_snapshots>` sent to the LLM.
 
 ### 3.3 Declarative Form Validation (`GenUI.validate`)
 - `const check = GenUI.validate(values, rules, locale?)` validates fields against `{ required, email, url, numeric, min, max, minLength, maxLength, pattern, oneOf, message }` and returns `{ valid, errors, firstError }`.

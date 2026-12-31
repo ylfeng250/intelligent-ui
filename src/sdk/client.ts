@@ -84,6 +84,8 @@ export type SurfaceOptions = {
   workerFactory?: () => Worker;
   /** Custom synchronous confirmation hook for actions/buttons with `confirm` */
   onConfirm?: (message: string) => boolean;
+  /** Render the surface in read-only mode (preserves all field values while truly disabling all interactive controls) */
+  readOnly?: boolean;
   /** Watchdog timeout in ms before isolating runaway code (default 800ms) */
   timeoutMs?: number;
   /**
@@ -113,7 +115,11 @@ export type IntelligentUISurface = {
   /** Push live data binding updates directly on the client (even after streaming has finished) */
   updateBindings(bindings: Record<string, unknown>): void;
   /** Render a persisted `IntelligentUIArchive` record (`source + bindings + viewState + fallbackMarkdown`) */
-  loadArchive(archive: IntelligentUIArchive): Promise<void>;
+  loadArchive(archive: IntelligentUIArchive, opts?: { readOnly?: boolean }): Promise<void>;
+  /** Toggle read-only mode dynamically (freezes all interactive controls while preserving values) */
+  setReadOnly(readOnly: boolean): void;
+  /** Whether the surface is currently locked in read-only mode */
+  isReadOnly(): boolean;
   /** Optional helper to consume a standalone Intelligent UI SSE Response */
   consumeSseResponse(response: Response, signal?: AbortSignal): Promise<void>;
   /** Current public (non-sensitive) UI state for this surface */
@@ -135,6 +141,7 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
   let hydrated = false;
   let hasRenderedContent = false;
   let lastSeq = -1;
+  let readOnly = Boolean(options.readOnly);
 
   const confirmPrompt = (msg: string): boolean => {
     if (options.onConfirm) return options.onConfirm(msg);
@@ -147,6 +154,7 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
   const renderer = new NativeRenderer(
     options.container,
     (fnId, args) => {
+      if (readOnly) return;
       hasUserInteraction = true;
       host.dispatch(fnId, args);
     },
@@ -155,6 +163,7 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
       urlPolicy: options.urlPolicy,
       appBlockSandboxUrl: options.appBlockSandboxUrl,
       onConfirm: options.onConfirm,
+      readOnly,
     },
   );
 
@@ -179,6 +188,7 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
         }
       },
       onAction(name, payload, envelope) {
+        if (readOnly) return;
         // 1. Optional ActionCatalog allowlist + payload schema validation gate
         if (options.actions) {
           const check = validateActionPayload(options.actions, name, payload);
@@ -474,7 +484,11 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
       renderer.setAppData(latestAppData);
       host.updateData({}, latestAppData);
     },
-    async loadArchive(archive: IntelligentUIArchive) {
+    async loadArchive(archive: IntelligentUIArchive, opts?: { readOnly?: boolean }) {
+      if (opts && typeof opts.readOnly === "boolean") {
+        readOnly = opts.readOnly;
+        renderer.setReadOnly(readOnly);
+      }
       latestFallback = archive.fallbackMarkdown || "";
       latestAppData = {
         opGenui: {
@@ -505,6 +519,13 @@ export function createIntelligentUISurface(options: SurfaceOptions): Intelligent
       for await (const event of parseSseStream(response, signal)) {
         pushEvent(event);
       }
+    },
+    setReadOnly(next: boolean) {
+      readOnly = Boolean(next);
+      renderer.setReadOnly(readOnly);
+    },
+    isReadOnly() {
+      return readOnly;
     },
     getState() {
       return { ...currentState };

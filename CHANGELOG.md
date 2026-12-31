@@ -4,6 +4,17 @@ All notable changes to **KinetUI** (formerly *Intelligent UI*) are documented in
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-31
+
+### Added
+- **Declarative one-shot locking (`<button once>` & `<form lockOnSubmit>`)**: buttons with `once` and forms with `lockOnSubmit` automatically disable while in-flight, preserve all field values and permanently lock upon success (persisted across reloads via `stateAdapter` / `IntelligentUIArchive`), and automatically unlock for retry if declarative validation (`GenUI.validate`) or the host `onAction` fails or is cancelled.
+- **Persistent action completion & true idempotency**: `GenUI.status(name) === "ok"` and `idempotencyKey` completions persist through `viewState` (`stateAdapter` / `loadArchive`), blocking duplicate invocations during both `pending` and completed `ok` states (while allowing retries after `error`/`cancelled`). Internal `__iui_*` persistence keys are automatically stripped from `<genui_state_snapshots>` in `buildModelMessages()`.
+- **Surface-level read-only mode**: added `SurfaceOptions.readOnly`, `surface.setReadOnly(boolean)`, `surface.isReadOnly()`, and `surface.loadArchive(archive, { readOnly })` so hosts can freeze historical or archived interactive cards while keeping all submitted values intact.
+- **Prompt & doc updates**: updated bilingual `buildSystemPrompt` (`zh` / `en`), `docs/syntax*.md`, and `docs/protocol-v1.md` with one-shot button, form submit locking, and persistent idempotency guidance.
+
+### Fixed
+- **True `<form disabled>` disabling**: wrapped `<form>` children in a native `<fieldset class="dil-form-fieldset">` synced to `disabled` (plus descendant fieldset guards in event handlers) so disabled forms truly block mouse, keyboard `Tab`, and assistive-tech interaction across all nested controls while preserving field values.
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

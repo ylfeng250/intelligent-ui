@@ -60,6 +60,8 @@ export type NativeRendererOptions = {
   appBlockSandboxUrl?: string;
   /** Custom synchronous confirmation handler for `<button confirm="...">` */
   onConfirm?: (message: string) => boolean;
+  /** Render the surface in read-only mode (disables all interactive controls while preserving values) */
+  readOnly?: boolean;
 };
 
 type PendingAppBlock = {
@@ -68,6 +70,19 @@ type PendingAppBlock = {
   themeVars: Record<string, string>;
   fallbackTimer: ReturnType<typeof setTimeout> | null;
 };
+
+const INTERACTIVE_NODE_TYPES = new Set([
+  "form",
+  "button",
+  "input",
+  "select",
+  "slider",
+  "checkbox",
+  "switch",
+  "datetime",
+  "choices",
+  "tabs",
+]);
 
 export class NativeRenderer {
   private nodes = new Map<number, NodeRec>();
@@ -78,6 +93,7 @@ export class NativeRenderer {
   private urlPolicy: UrlPolicy;
   private appBlockSandboxUrl?: string;
   private onConfirm?: (message: string) => boolean;
+  private readOnly = false;
   private showingFallback = false;
   private appBlockFrames = new Map<string, HTMLIFrameElement>();
   private pendingAppBlocks = new Map<string, PendingAppBlock>();
@@ -96,6 +112,8 @@ export class NativeRenderer {
     this.urlPolicy = options.urlPolicy ?? {};
     this.appBlockSandboxUrl = options.appBlockSandboxUrl ?? resolveDefaultSandboxAssetUrl();
     this.onConfirm = options.onConfirm;
+    this.readOnly = Boolean(options.readOnly);
+    this.syncRootReadOnly();
 
     if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
       this.messageHandler = (event: MessageEvent) => {
@@ -171,6 +189,32 @@ export class NativeRenderer {
 
   isShowingFallback(): boolean {
     return this.showingFallback;
+  }
+
+  isReadOnly(): boolean {
+    return this.readOnly;
+  }
+
+  setReadOnly(readOnly: boolean) {
+    const next = Boolean(readOnly);
+    if (this.readOnly === next) return;
+    this.readOnly = next;
+    this.syncRootReadOnly();
+    for (const rec of this.nodes.values()) {
+      if (INTERACTIVE_NODE_TYPES.has(rec.type)) {
+        this.paint(rec);
+      }
+    }
+  }
+
+  private syncRootReadOnly() {
+    this.root.classList?.toggle("dil-readonly", this.readOnly);
+    if (this.readOnly) this.root.setAttribute?.("aria-disabled", "true");
+    else this.root.removeAttribute?.("aria-disabled");
+  }
+
+  private isControlDisabled(rec: NodeRec): boolean {
+    return Boolean(rec.props.disabled) || this.readOnly;
   }
 
   setAppData(appData: AppData) {
@@ -339,6 +383,10 @@ export class NativeRenderer {
     }
     if (type === "form") {
       (el as HTMLFormElement).noValidate = false;
+      const fieldset = document.createElement("fieldset");
+      fieldset.className = "dil-form-fieldset";
+      fieldset.disabled = this.readOnly;
+      el.append(fieldset);
       this.bindFormOnce(el, id);
     }
     if (type !== "fragment" && type !== "modal") el.classList.add("dil-enter");
@@ -352,7 +400,7 @@ export class NativeRenderer {
     el.addEventListener("submit", (event) => {
       event.preventDefault();
       const rec = this.nodes.get(id);
-      if (!rec || rec.props.disabled) return;
+      if (!rec || rec.props.disabled || this.readOnly) return;
       const formEl = el as HTMLFormElement;
       if (typeof formEl.reportValidity === "function" && !formEl.reportValidity()) {
         return;
@@ -388,6 +436,8 @@ export class NativeRenderer {
       parentEl = parentRec.el.querySelector<HTMLElement>(".dil-modal-body") ?? parentRec.el;
     } else if (parentRec?.type === "card") {
       parentEl = parentRec.el.querySelector<HTMLElement>(".dil-card-body") ?? parentRec.el;
+    } else if (parentRec?.type === "form") {
+      parentEl = parentRec.el.querySelector<HTMLElement>(".dil-form-fieldset") ?? parentRec.el;
     }
     if (!parentEl) return;
     const current = parentEl.children[index];
@@ -544,7 +594,12 @@ export class NativeRenderer {
     if (type === "link") this.paintLink(rec);
     if (type === "codeblock") this.paintCodeBlock(rec);
     if (type === "form") {
-      el.classList.toggle("is-disabled", Boolean(props.disabled));
+      const isDisabled = this.isControlDisabled(rec);
+      el.classList.toggle("is-disabled", isDisabled);
+      if (isDisabled) el.setAttribute("aria-disabled", "true");
+      else el.removeAttribute("aria-disabled");
+      const fieldset = el.querySelector<HTMLFieldSetElement>(".dil-form-fieldset");
+      if (fieldset) fieldset.disabled = isDisabled;
     }
     if (type === "box") {
       el.classList.toggle("has-border", Boolean(props.border));
@@ -682,7 +737,7 @@ export class NativeRenderer {
       input.dataset.testid = "dil-slider";
       value = document.createElement("strong");
       input.addEventListener("input", () => {
-        if (input!.disabled) return;
+        if (input!.disabled || this.readOnly || isInsideDisabledFieldset(input!)) return;
         value!.textContent = input!.value;
         this.emit(rec.props.onChange, [Number(input!.value)]);
       });
@@ -693,7 +748,7 @@ export class NativeRenderer {
     input.min = String(rec.props.min ?? 0);
     input.max = String(rec.props.max ?? 100);
     input.step = String(rec.props.step ?? 1);
-    input.disabled = Boolean(rec.props.disabled);
+    input.disabled = this.isControlDisabled(rec);
     if (typeof document === "undefined" || document.activeElement !== input) {
       input.value = String(rec.props.value ?? 0);
     }
@@ -716,7 +771,7 @@ export class NativeRenderer {
       btn.append(spinner, labelSpan);
       rec.el.append(btn);
       btn.addEventListener("click", (event) => {
-        if (btn!.disabled) {
+        if (btn!.disabled || this.readOnly || isInsideDisabledFieldset(btn!)) {
           event.preventDefault();
           return;
         }
@@ -743,7 +798,7 @@ export class NativeRenderer {
       });
     }
     const isLoading = Boolean(rec.props.loading);
-    const isDisabled = Boolean(rec.props.disabled) || isLoading;
+    const isDisabled = this.isControlDisabled(rec) || isLoading;
     btn.type = rec.props.submit ? "submit" : "button";
     btn.disabled = isDisabled;
     btn.dataset.tone = String(rec.props.tone ?? "default");
@@ -774,7 +829,7 @@ export class NativeRenderer {
       if (rec.type === "switch") input.setAttribute("role", "switch");
       span = document.createElement("span");
       input.addEventListener("change", () => {
-        if (input!.disabled) return;
+        if (input!.disabled || this.readOnly || isInsideDisabledFieldset(input!)) return;
         if (rec.type === "switch") {
           input!.setAttribute("aria-checked", input!.checked ? "true" : "false");
         }
@@ -785,7 +840,7 @@ export class NativeRenderer {
     }
     const checked = Boolean(rec.props.checked);
     input.checked = checked;
-    input.disabled = Boolean(rec.props.disabled);
+    input.disabled = this.isControlDisabled(rec);
     input.required = Boolean(rec.props.required);
     if (rec.type === "switch") {
       input.setAttribute("aria-checked", checked ? "true" : "false");
@@ -848,11 +903,15 @@ export class NativeRenderer {
         btn.setAttribute("role", "tab");
         btn.dataset.tabId = item.id;
         btn.textContent = item.label;
-        btn.addEventListener("click", () => this.emit(rec.props.onChange, [item.id]));
+        btn.addEventListener("click", () => {
+          if (btn.disabled || this.readOnly || isInsideDisabledFieldset(btn)) return;
+          this.emit(rec.props.onChange, [item.id]);
+        });
         bar.append(btn);
       }
       // WAI-ARIA Left/Right/Home/End keyboard navigation across tabs
       bar.addEventListener("keydown", (ev) => {
+        if (this.readOnly || isInsideDisabledFieldset(bar!)) return;
         const tabs = Array.from(bar!.querySelectorAll<HTMLButtonElement>(".dil-tab"));
         if (!tabs.length) return;
         const idx = tabs.indexOf(ev.target as HTMLButtonElement);
@@ -872,11 +931,13 @@ export class NativeRenderer {
       rec.el.append(bar);
     }
     if (rec.props.ariaLabel) bar.setAttribute("aria-label", String(rec.props.ariaLabel));
+    const tabsDisabled = this.readOnly;
     bar.querySelectorAll<HTMLButtonElement>(".dil-tab").forEach((btn) => {
       const isActive = btn.dataset.tabId === active;
+      btn.disabled = tabsDisabled;
       btn.dataset.active = isActive ? "true" : "false";
       btn.setAttribute("aria-selected", isActive ? "true" : "false");
-      btn.tabIndex = isActive ? 0 : -1;
+      btn.tabIndex = !tabsDisabled && isActive ? 0 : -1;
     });
   }
 
@@ -963,7 +1024,7 @@ export class NativeRenderer {
       control.className = isTextarea ? "dil-input dil-textarea" : "dil-input";
       if (isTextarea) (control as HTMLTextAreaElement).rows = 3;
       control.addEventListener("input", () => {
-        if (control!.disabled) return;
+        if (control!.disabled || this.readOnly || isInsideDisabledFieldset(control!)) return;
         const activeType = String(rec.props.type ?? "text");
         const val =
           activeType === "number"
@@ -982,7 +1043,7 @@ export class NativeRenderer {
     labelEl.textContent = `${labelText}${reqSuffix}`;
     labelEl.hidden = !labelText;
     if (!isTextarea) (control as HTMLInputElement).type = kind;
-    control!.disabled = Boolean(rec.props.disabled);
+    control!.disabled = this.isControlDisabled(rec);
     control!.required = Boolean(rec.props.required);
     if (rec.props.minLength != null) control!.minLength = Number(rec.props.minLength);
     if (rec.props.maxLength != null) control!.maxLength = Number(rec.props.maxLength);
@@ -1014,7 +1075,7 @@ export class NativeRenderer {
       input = document.createElement("input");
       input.className = "dil-input dil-datetime-input";
       input.addEventListener("change", () => {
-        if (input!.disabled) return;
+        if (input!.disabled || this.readOnly || isInsideDisabledFieldset(input!)) return;
         this.emit(rec.props.onChange, [input!.value]);
       });
       field.append(labelEl, input);
@@ -1022,7 +1083,7 @@ export class NativeRenderer {
     }
     const mode = String(rec.props.mode ?? "date");
     input.type = mode === "datetime" ? "datetime-local" : mode === "time" ? "time" : "date";
-    input.disabled = Boolean(rec.props.disabled);
+    input.disabled = this.isControlDisabled(rec);
     input.required = Boolean(rec.props.required);
     const labelEl = field.querySelector<HTMLElement>(".dil-field-label")!;
     const labelText = rec.props.label ? String(rec.props.label) : "";
@@ -1038,7 +1099,7 @@ export class NativeRenderer {
 
   private paintChoices(rec: NodeRec) {
     const multiple = Boolean(rec.props.multiple);
-    const disabled = Boolean(rec.props.disabled);
+    const disabled = this.isControlDisabled(rec);
     const rawOptions = Array.isArray(rec.props.options) ? rec.props.options : [];
     const options = rawOptions.map((item) => {
       if (item && typeof item === "object" && "value" in (item as Record<string, unknown>)) {
@@ -1078,7 +1139,7 @@ export class NativeRenderer {
         btn.dataset.value = opt.value;
         btn.textContent = opt.label;
         btn.addEventListener("click", () => {
-          if (btn.disabled) return;
+          if (btn.disabled || this.readOnly || isInsideDisabledFieldset(btn)) return;
           if (Boolean(rec.props.multiple)) {
             const cur = Array.isArray(rec.props.value) ? rec.props.value.map(String) : [];
             const next = cur.includes(opt.value)
@@ -1206,13 +1267,13 @@ export class NativeRenderer {
       select.className = "dil-select";
       select.dataset.testid = "dil-select";
       select.addEventListener("change", () => {
-        if (select!.disabled) return;
+        if (select!.disabled || this.readOnly || isInsideDisabledFieldset(select!)) return;
         this.emit(rec.props.onChange, [select!.value]);
       });
       field.append(labelEl, select);
       rec.el.append(field);
     }
-    select.disabled = Boolean(rec.props.disabled);
+    select.disabled = this.isControlDisabled(rec);
     select.required = Boolean(rec.props.required);
     const labelEl = field.querySelector<HTMLElement>(".dil-field-label")!;
     const labelText = rec.props.label ? String(rec.props.label) : "";
@@ -1516,10 +1577,22 @@ export class NativeRenderer {
   }
 
   private emit(handler: unknown, args: unknown[]) {
+    if (this.readOnly) return;
     if (handler && typeof handler === "object" && "__fn" in (handler as { __fn: number })) {
       this.onEvent((handler as { __fn: number }).__fn, args);
     }
   }
+}
+
+function isInsideDisabledFieldset(el: Element): boolean {
+  let cur: Element | null = el.parentElement;
+  while (cur) {
+    if (cur.tagName === "FIELDSET" && (cur as HTMLFieldSetElement).disabled) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
 }
 
 function resolveDefaultSandboxAssetUrl(): string | undefined {
@@ -1607,7 +1680,10 @@ function tagFor(type: string): string {
 
 function textOf(el: HTMLElement): string {
   return Array.from(el.childNodes)
-    .filter((n) => !(n instanceof HTMLButtonElement))
+    .filter((n) => {
+      if (typeof HTMLButtonElement !== "undefined" && n instanceof HTMLButtonElement) return false;
+      return (n as { tagName?: string }).tagName !== "BUTTON";
+    })
     .map((n) => n.textContent ?? "")
     .join("")
     .trim();
