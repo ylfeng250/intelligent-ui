@@ -1,6 +1,6 @@
 # KinetUI × Next.js on Cloudflare Workers (BYOK OpenAI-Compatible Playground)
 
-Live deployment: **[https://intelligent-ui-playground.bike-bike.workers.dev](https://intelligent-ui-playground.bike-bike.workers.dev)**
+Live deployment: **[https://kinetui.yelao.workers.dev](https://kinetui.yelao.workers.dev)**
 
 A full-stack Next.js App Router playground powered by **[`kinetui`](https://www.npmjs.com/package/kinetui)** and deployed on **Cloudflare Workers** via `vinext` + `cf deploy`. Users bring their own OpenAI-compatible API key (OpenAI, DeepSeek, OpenRouter, SiliconFlow, Groq, or any custom `/chat/completions` endpoint) — keys are stored **only** in the browser's `localStorage` and never persisted on Workers.
 

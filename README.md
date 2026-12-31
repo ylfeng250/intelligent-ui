@@ -17,7 +17,7 @@ A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (
 
 <p>
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
-  <a href="https://intelligent-ui-playground.bike-bike.workers.dev">Live AI Playground (BYOK)</a> ·
+  <a href="https://kinetui.yelao.workers.dev">Live AI Playground (BYOK)</a> ·
   <a href="https://ui.hopev5.com">Mock Demo</a> ·
   <a href="./docs/protocol-v1.md">Protocol v1.1 Spec</a> ·
   <a href="./docs/syntax.md">Syntax Reference</a> ·
@@ -32,7 +32,7 @@ A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (
 
 ## Live Demos
 
-- **Real LLM Playground on Cloudflare Workers (BYOK)**: **[https://intelligent-ui-playground.bike-bike.workers.dev](https://intelligent-ui-playground.bike-bike.workers.dev)** — Configure your own OpenAI, DeepSeek, OpenRouter, SiliconFlow, Groq, or any OpenAI-compatible API key right in the browser (stored only in `localStorage`) to generate interactive UI live. Source in [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/).
+- **Real LLM Playground on Cloudflare Workers (BYOK)**: **[https://kinetui.yelao.workers.dev](https://kinetui.yelao.workers.dev)** — Configure your own OpenAI, DeepSeek, OpenRouter, SiliconFlow, Groq, or any OpenAI-compatible API key right in the browser (stored only in `localStorage`) to generate interactive UI live. Source in [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/).
 - **32-Scenario Mock Playground (Zero Key Needed)**: **[https://ui.hopev5.com](https://ui.hopev5.com)** — Flagship SKU product cards, 3-column shopping shelves, Kyoto ryokan booking cards, custom component demo (`CouponTicket` + `BrandCallout`), `<AppBlock>` polyrhythm visualizer, and Light/Dark theme switching.
 
 <table>
