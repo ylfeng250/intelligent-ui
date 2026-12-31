@@ -1,9 +1,9 @@
 {
   "name": "kinetui",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "KinetUI — Streaming Markdown/MDX generative UI protocol & zero-eval sandbox SDK.",
   "license": "MIT",
-  "homepage": "https://ui.hopev5.com",
+  "homepage": "https://kinetui.yelao.workers.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ylfeng250/kinetui.git"
@@ -23,6 +23,8 @@
     "llm",
     "streaming-ui",
     "sandbox",
+    "standard-schema",
+    "cloudflare-workers",
     "chatgpt"
   ],
   "engines": {

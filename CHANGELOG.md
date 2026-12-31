@@ -4,6 +4,11 @@ All notable changes to **KinetUI** (formerly *Intelligent UI*) are documented in
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-31
+
+### Changed
+- Updated package metadata (`homepage`, `repository`, `bugs`, `keywords`) and README/docs for the renamed `ylfeng250/kinetui` repository and `https://kinetui.yelao.workers.dev` live playground so npmjs.com displays the latest KinetUI documentation and provenance repository URL.
+
 ## [0.6.0] - 2026-12-31
 
 ### Added
