@@ -131,6 +131,10 @@ export function repairPartial(input: string, options: RepairOptions = {}): Repai
     }
 
     // 6. JSX tags `<Tag ...>` vs TypeScript generics `List<String>` / `Map<string, number>`
+    if (input[i] === "<" && i === input.length - 1 && options.streaming !== false) {
+      dropRest("unterminated_tag", "dangling < at stream boundary");
+      break;
+    }
     if (input[i] === "<" && (input[i + 1] === "/" || /[A-Za-z]/.test(input[i + 1] ?? ""))) {
       const tag = readTag(input, i);
       if (tag.status === "not_a_tag") {

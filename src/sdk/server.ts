@@ -294,7 +294,8 @@ export function createStreamCompiler(options: StreamCompilerOptions = {}): Strea
 
       const patches: StreamEvent["v"] = [{ p: "/message/content/parts/0", o: "append", v: delta }];
 
-      if (insideIncomplete && !codeChanged && !hasResolvedUpdate) {
+      const hasConstDelta = Object.keys(constDelta).length > 0;
+      if (insideIncomplete && !codeChanged && !hasResolvedUpdate && !hasConstDelta) {
         const ev = recordEvent({
           ...nextEnvelope(),
           o: "patch",

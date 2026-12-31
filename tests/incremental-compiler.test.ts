@@ -201,3 +201,43 @@ test("incremental streaming eliminates O(N^2) blowup on long multi-section strea
     `expected incremental (${incMs.toFixed(1)}ms) to be >2.5x faster than naive O(N^2) (${naiveMs.toFixed(1)}ms)`,
   );
 });
+
+test("streaming never leaks trailing '<' or drops constDelta when a chunk ends inside an incomplete tag", async () => {
+  const source = [
+    "{@body const [n, setN] = DIL.useState(4)}",
+    "<box border padding={4} gap={3}>",
+    "  <row gap={2}>",
+    '    <button tone="secondary" onClick={() => setN(n - 1)}>− 减少</button>',
+    '    <button tone="active" onClick={() => setN(n + 1)}>+ 增加</button>',
+    "  </row>",
+    "</box>",
+  ].join("\n");
+
+  const expected = compileDil(source, { format: "dil" }).constants;
+
+  // Deliberately split right after `<` in `</button>` AND mid-tag `</r` right after `增加</button>`
+  const chunks = [
+    "{@body const [n, setN] = DIL.useState(4)}\n<box border padding={4} gap={3}>\n  <row gap={2}>\n    <button tone=\"secondary\" onClick={() => setN(n - 1)}>− 减少<",
+    "/button>\n    <button tone=\"active\" onClick={() => setN(n + 1)}>+ ",
+    "增加</button>\n  </r",
+    "ow>\n</box>",
+  ];
+
+  const sc = createStreamCompiler({ format: "dil", wireMode: "compile" });
+  const received: Record<string, string> = {};
+  for (const chunk of chunks) {
+    const ev = sc.push(chunk);
+    if (ev?.compiled?.constants) {
+      for (const [k, v] of Object.entries(ev.compiled.constants)) {
+        assert.ok(!v.endsWith("<"), `dangling '<' leaked into streamed constant ${k}: ${JSON.stringify(v)}`);
+        received[k] = v;
+      }
+    }
+  }
+
+  // Even BEFORE finish(), all constants must match the one-shot compile output
+  assert.deepEqual(received, expected);
+
+  const tails = await sc.finish();
+  assert.equal(tails.at(-1)?.o, "done");
+});

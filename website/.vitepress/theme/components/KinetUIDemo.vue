@@ -281,15 +281,7 @@ function replayStream() {
   let offset = 0;
   const chunkSize = Math.max(12, Math.ceil(full.length / 42));
 
-  streamTimer = setInterval(() => {
-    if (offset >= full.length) {
-      stopStream();
-      void compiler.finish();
-      return;
-    }
-    const delta = full.slice(offset, offset + chunkSize);
-    offset += chunkSize;
-    const ev = compiler.push(delta);
+  const applyWireEvent = (ev: ReturnType<typeof compiler.push>) => {
     if (!ev || !ev.compiled) return;
     const { code, constants, appData } = ev.compiled;
     if (appData) renderer?.setAppData(appData);
@@ -299,6 +291,19 @@ function replayStream() {
       runtime?.updateData(constants ?? {}, appData);
     }
     stateSnapshot.value = runtime?.getState() ?? {};
+  };
+
+  streamTimer = setInterval(() => {
+    if (offset >= full.length) {
+      stopStream();
+      void compiler.finish().then((tailEvents) => {
+        for (const ev of tailEvents) applyWireEvent(ev);
+      });
+      return;
+    }
+    const delta = full.slice(offset, offset + chunkSize);
+    offset += chunkSize;
+    applyWireEvent(compiler.push(delta));
   }, 28);
 }
 
