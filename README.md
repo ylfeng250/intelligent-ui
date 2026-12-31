@@ -19,7 +19,6 @@ A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="https://ylfeng250.github.io/kinetui/en/">Docs Site</a> ·
   <a href="https://kinetui.yelao.workers.dev">Live AI Playground</a> ·
-  <a href="https://ui.hopev5.com">Mock Demo</a> ·
   <a href="./docs/protocol-v1.md">Protocol v1.1 Spec</a> ·
   <a href="./docs/syntax.md">Syntax Reference</a> ·
   <a href="./docs/custom-components.md">Theming & Custom Components</a> ·
@@ -31,10 +30,10 @@ A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (
 
 ---
 
-## Live Demos
+## Live Demos & Docs
 
-- **Real LLM Playground on Cloudflare Workers (BYOK)**: **[https://kinetui.yelao.workers.dev](https://kinetui.yelao.workers.dev)** — Configure your own OpenAI, DeepSeek, OpenRouter, SiliconFlow, Groq, or any OpenAI-compatible API key right in the browser (stored only in `localStorage`) to generate interactive UI live. Source in [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/).
-- **32-Scenario Mock Playground (Zero Key Needed)**: **[https://ui.hopev5.com](https://ui.hopev5.com)** — Flagship SKU product cards, 3-column shopping shelves, Kyoto ryokan booking cards, custom component demo (`CouponTicket` + `BrandCallout`), `<AppBlock>` polyrhythm visualizer, and Light/Dark theme switching.
+- **Official Documentation Site**: **[https://ylfeng250.github.io/kinetui/en/](https://ylfeng250.github.io/kinetui/en/)** ([简体中文](https://ylfeng250.github.io/kinetui/)) — Full bilingual VitePress guide covering Quick Start, Architecture, State & Action Locking, Reactive `useQuery`, Custom Components, Protocol v1.1 Spec, Security Model, and Complete API Reference.
+- **Real LLM Playground on Cloudflare Workers (Zero-Key Free Qwen + BYOK)**: **[https://kinetui.yelao.workers.dev](https://kinetui.yelao.workers.dev)** — Try immediately with free Cloudflare Workers AI (`Qwen` with thinking toggle, no API key required), or plug in your own DeepSeek, OpenAI, OpenRouter, SiliconFlow, Groq, or any OpenAI-compatible key (stored only in `localStorage`). Source in [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/).
 
 <table>
   <tr>

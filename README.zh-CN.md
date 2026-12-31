@@ -19,7 +19,6 @@ A2UI 严格超集组件目录（18/18 原语 + 18 项扩展）· Standard Schema
   <a href="./README.md">English</a> · <strong>简体中文</strong> ·
   <a href="https://ylfeng250.github.io/kinetui/">官方文档站</a> ·
   <a href="https://kinetui.yelao.workers.dev">真模型在线体验</a> ·
-  <a href="https://ui.hopev5.com">Mock 演示站</a> ·
   <a href="./docs/protocol-v1.md">Protocol v1.1 规范</a> ·
   <a href="./docs/syntax.zh-CN.md">语法规范</a> ·
   <a href="./docs/custom-components.zh-CN.md">默认主题与自定义组件</a> ·
@@ -31,10 +30,10 @@ A2UI 严格超集组件目录（18/18 原语 + 18 项扩展）· Standard Schema
 
 ---
 
-## 在线体验
+## 官方文档与在线体验
 
-- **Cloudflare Workers 真模型工作台（自带 OpenAI 兼容 Key）**：**[https://kinetui.yelao.workers.dev](https://kinetui.yelao.workers.dev)** — 支持自由填入 OpenAI、DeepSeek、OpenRouter、硅基流动、Groq 或任意 OpenAI-Like 接口（密钥仅存浏览器 `localStorage`），实测大模型实时长出可交互界面。完整源码见 [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/)。
-- **32 场景免 Key Mock 演示站**：**[https://ui.hopev5.com](https://ui.hopev5.com)** — 内置旗舰耳机 SKU 商品卡、3 列桌面好物货架、京都旅馆预订卡、自定义组件演示（`CouponTicket` + `BrandCallout`）、`<AppBlock>` 复节奏可视化与浅色/深色一键切换。
+- **官方文档站点**：**[https://ylfeng250.github.io/kinetui/](https://ylfeng250.github.io/kinetui/)**（[English](https://ylfeng250.github.io/kinetui/en/)）— 完整的中英文 VitePress 文档，覆盖快速开始、架构边界、状态与防重复锁定、响应式 `useQuery`、自定义组件、Protocol v1.1 规范、七层安全模型与完整 SDK API 参考。
+- **Cloudflare Workers 真模型工作台（免 Key 免费体验 + BYOK）**：**[https://kinetui.yelao.workers.dev](https://kinetui.yelao.workers.dev)** — 内置 Cloudflare Workers AI 免费 Qwen 模型（无需填写密钥即可体验，支持开关思考过程），也支持随时切换 DeepSeek / OpenAI / OpenRouter / 硅基流动 / Groq 或任意 OpenAI-Like 接口（密钥仅存浏览器 `localStorage`）。完整源码见 [`examples/next-cloudflare-playground/`](./examples/next-cloudflare-playground/)。
 
 <table>
   <tr>

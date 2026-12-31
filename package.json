@@ -3,7 +3,7 @@
   "version": "0.6.1",
   "description": "KinetUI — Streaming Markdown/MDX generative UI protocol & zero-eval sandbox SDK.",
   "license": "MIT",
-  "homepage": "https://kinetui.yelao.workers.dev",
+  "homepage": "https://ylfeng250.github.io/kinetui/",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/ylfeng250/kinetui.git"

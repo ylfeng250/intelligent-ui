@@ -45,7 +45,7 @@ export default defineConfig({
             items: [
               { text: "npm 包主页", link: "https://www.npmjs.com/package/kinetui" },
               { text: "GitHub Releases", link: "https://github.com/ylfeng250/kinetui/releases" },
-              { text: "Mock 演示站", link: "https://ui.hopev5.com" },
+              { text: "更新日志 (Changelog)", link: "https://github.com/ylfeng250/kinetui/blob/main/CHANGELOG.md" },
             ],
           },
         ],
@@ -133,7 +133,7 @@ export default defineConfig({
             items: [
               { text: "npm Package", link: "https://www.npmjs.com/package/kinetui" },
               { text: "Releases", link: "https://github.com/ylfeng250/kinetui/releases" },
-              { text: "Mock Demo", link: "https://ui.hopev5.com" },
+              { text: "Changelog", link: "https://github.com/ylfeng250/kinetui/blob/main/CHANGELOG.md" },
             ],
           },
         ],
