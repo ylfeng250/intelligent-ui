@@ -1,16 +1,17 @@
 <div align="center">
 
-# Intelligent UI
+# KinetUI
 
-**Open-source Interactive Markdown / MDX UI Engine inspired by ChatGPT's Intelligent UI**
+**Streaming Markdown / MDX Generative UI Protocol & Zero-`eval` Sandbox SDK** *(inspired by ChatGPT's Intelligent UI)*
 
-A2UI-compatible component catalog (18/18 Basic Catalog primitives + 18 extensions) · Schema-driven MDX prompt compiler · Streaming partial repair · Zero-`eval` AST sandboxed Worker runtime · Zero runtime dependencies
+A2UI-superset catalog (18/18 primitives + 18 extensions) · Standard Schema v1 (Zod/Valibot/ArkType) · Prefix-committed `O(N)` stream compiler · Reactive `useQuery` · One-shot `<button once>` / `<form lockOnSubmit>` · Zero-`eval` anti-DoS Web Worker runtime · Node 20+ · Zero runtime dependencies
 
 <p>
+  <a href="https://www.npmjs.com/package/kinetui"><img src="https://img.shields.io/npm/v/kinetui?color=cb3837" alt="npm version" /></a>
   <a href="https://github.com/ylfeng250/kinetui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/kinetui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ylfeng250/kinetui/releases"><img src="https://img.shields.io/github/v/release/ylfeng250/kinetui?color=0f766e" alt="Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg" alt="Node.js >= 22.18" />
+  <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg" alt="Node.js >= 20 LTS" />
   <img src="https://img.shields.io/badge/dependencies-0-teal.svg" alt="Zero Runtime Dependencies" />
 </p>
 
@@ -18,6 +19,7 @@ A2UI-compatible component catalog (18/18 Basic Catalog primitives + 18 extension
   <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="https://intelligent-ui-playground.bike-bike.workers.dev">Live AI Playground (BYOK)</a> ·
   <a href="https://ui.hopev5.com">Mock Demo</a> ·
+  <a href="./docs/protocol-v1.md">Protocol v1.1 Spec</a> ·
   <a href="./docs/syntax.md">Syntax Reference</a> ·
   <a href="./docs/custom-components.md">Theming & Custom Components</a> ·
   <a href="./docs/architecture.md">Architecture</a> ·
@@ -36,11 +38,11 @@ A2UI-compatible component catalog (18/18 Basic Catalog primitives + 18 extension
 <table>
   <tr>
     <td width="72%" align="center">
-      <img src="./docs/images/desktop-preview.png" alt="Intelligent UI Desktop Playground" />
+      <img src="./docs/images/desktop-preview.png" alt="KinetUI Desktop Playground" />
       <br /><sub>Default Light Theme — Flagship SKU product card & live MDX inspector</sub>
     </td>
     <td width="28%" align="center">
-      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI Dark Mobile Responsive View" />
+      <img src="./docs/images/mobile-preview.png" alt="KinetUI Dark Mobile Responsive View" />
       <br /><sub>Dark Mode · Mobile Custom Components</sub>
     </td>
   </tr>
@@ -71,11 +73,11 @@ flowchart LR
 `kinetui` is deliberately scoped as an **enhanced Markdown / MDX interactive rendering engine** — a drop-in upgrade for `<ReactMarkdown />`. It **never defines or locks you into an upstream Agent protocol**. See [`docs/architecture.md`](./docs/architecture.md).
 
 - **The SDK owns 5 focused modules**:
-  1. `kinetui/catalog` — Covers all 18 Google A2UI Basic Catalog UI primitives plus `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `form`, `codeblock`, `blockquote`, `link`, `cite`, `AsyncImage`, and `AppBlock`, with built-in form validation/ARIA props and `extendCatalog` extensibility.
-  2. `kinetui/prompt` — `buildSystemPrompt()` compiles MDX/DIL instructions + negotiated `ClientCapabilities` (`viewport`, `locale`, `theme`, `supportedComponents`) straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache), exports only dirty non-sensitive state (redacting passwords & escaping XML tags), and retains historical tool bindings via `<genui_binding_facts>`.
-  3. `kinetui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide zero-`eval` AST syntax, catalog, enum, hook, and capability security checks (100% Cloudflare Workers compatible, also exposed via the `kinetui` CLI).
-  4. `kinetui/server` — `createStreamCompiler()` consumes **only** raw text deltas (`push(delta: string)`) and authoritative read-only data bindings (`setBinding(name, data)` / post-stream `pushDataUpdate()`), emitting compact delta frames with protocol version, sequence numbers (`getEventsSince` resumability), bounded async timeouts, and `toArchive()` persistence envelopes.
-  5. `kinetui/client` — `createIntelligentUISurface()` multiplexes surfaces onto a shared, zero-`eval` AST-interpreted Web Worker sandbox, performs keyed flicker-free DOM reconciliation (preserving `<input>` focus), enforces `strict-bindings` media URL policies and user-gesture action gates, and supports async `onAction` result closed loops.
+  1. `kinetui/catalog` — Covers all 18 Google A2UI Basic Catalog UI primitives plus `grid`, `table`, `chart`, `stat`, `progress`, `badge`, `switch`, `form`, `codeblock`, `blockquote`, `link`, `cite`, `AsyncImage`, and `AppBlock`, with structured `PropSchema` (`array`/`object`/`union`/`required`), zero-dependency **Standard Schema v1** (`fromStandardSchema` for Zod/Valibot/ArkType), `ActionCatalog` & `QueryCatalog`, and `extendCatalog` extensibility.
+  2. `kinetui/prompt` — `buildSystemPrompt()` compiles bilingual (`en` / `zh`) MDX/DIL instructions, action/query schemas, and negotiated `ClientCapabilities` (`viewport`, `locale`, `theme`, `supportedComponents`) straight from your catalog; `buildModelMessages()` keeps historical assistant MDX verbatim (protecting Prompt Cache), exports only dirty non-sensitive state (redacting passwords, stripping internal lock keys, escaping XML tags), and retains historical tool bindings via `<genui_binding_facts>`.
+  3. `kinetui/validate` — `validateMdx()`, `autoFixMdx()`, and `formatValidationFeedback()` provide zero-`eval` AST syntax, catalog, required-prop, enum, hook, resource-limit, and capability security checks (100% Cloudflare Workers compatible, also exposed via the `kinetui` CLI).
+  4. `kinetui/server` — `createStreamCompiler()` uses a prefix-committed incremental compiler (`O(N)` on long streams, ~38x faster on 31 KB streams) consuming **only** raw text deltas (`push(delta)`) and read-only bindings (`setBinding` / `pushDataUpdate`), emitting compact delta frames with protocol version `v1.1`, sequence numbers (`getEventsSince` resumability), `onTelemetry` hooks, bounded async timeouts, and `toArchive()` persistence envelopes.
+  5. `kinetui/client` — `createIntelligentUISurface()` multiplexes surfaces onto a shared, zero-`eval` anti-DoS Web Worker sandbox, performs keyed flicker-free DOM reconciliation, supports reactive read-only `useQuery` (0 LLM calls), declarative `GenUI.validate`, one-shot `<button once>` & `<form lockOnSubmit>` (with true `<fieldset disabled>` and persisted completion/idempotency across reloads), `SurfaceOptions.readOnly` / `setReadOnly()`, and `strict-bindings` media URL policies.
 - **Your Host App / Agent Framework stays in full control of**: thinking/reasoning blocks (`thinking`), tool-call cards (`tool_call` / `tool_result`), citations, authentication, and wire framing. Render thinking and tool cards with your own components in `message.parts[]`, and drop `<IntelligentUISurface />` where `<ReactMarkdown />` used to live.
 
 *(Note: The thinking/tool trace bar in this repository's demo playground lives strictly in [`src/app/agent-trace.ts`](./src/app/agent-trace.ts) as an integration example and is not part of the SDK.)*
@@ -84,7 +86,7 @@ flowchart LR
 
 ## Comparison with Other Generative UI Approaches
 
-| Dimension | **Intelligent UI** | Google A2UI | Vercel `json-render` | Thesys OpenUI |
+| Dimension | **KinetUI (`kinetui`)** | Google A2UI | Vercel `json-render` | Thesys OpenUI |
 | --- | --- | --- | --- | --- |
 | Authoring format | **Streaming MDX + `useState`** (or DIL) | JSONL flat adjacency list | JSON / JSON Patch spec | Compact DSL (`openui-lang`) |
 | Natural prose + UI interleaving | **Native Markdown + JSX in one stream** | Separate surface messages | Component tree | DSL tree |
@@ -117,6 +119,10 @@ DEEPSEEK_API_KEY=sk-xxx npm run eval
 ---
 
 ## Quick Start
+
+```bash
+npm install kinetui
+```
 
 ### 1. Server Integration (Embed Inside Your Existing Agent Loop)
 
@@ -272,16 +278,18 @@ Seven independent security layers protect host pages: catalog allowlist, compile
 
 ## Local Development & Verification
 
-Requires **Node.js >= 22.18** (native TypeScript execution, zero runtime dependencies).
+Compatible with **Node.js >= 20 LTS** (zero runtime dependencies; Node >= 22.18 runs TypeScript natively while Node 20 runs via the built-in incremental TS compiler runner).
 
 ```bash
 npm install
-npm run dev        # Local demo playground at http://127.0.0.1:5178
-npm run typecheck  # Strict TypeScript check (tsc --noEmit)
-npm test           # 40 unit & CLI tests
-npm run boundary   # 19 boundary cases across 6 categories
-npm run edge       # Edge-case & watchdog recovery checks
-npm run build      # Production bundle
+npm run dev           # Local demo playground at http://127.0.0.1:5178
+npm run typecheck     # Strict TypeScript check (tsc --noEmit)
+npm run build:sdk     # Compile pure ESM + .d.ts SDK into dist-sdk/
+npm test              # 70 unit & CLI tests (native TS)
+npm run test:compiled # 70 unit & CLI tests (Node 20 compiled JS path)
+npm run boundary      # 19 boundary cases across 6 categories
+npm run edge          # Edge-case & watchdog recovery checks
+npm run build         # Production bundle (SDK + demo app)
 ```
 
 ---
@@ -306,6 +314,7 @@ src/
 scripts/
   eval-benchmark.ts  # 12-brief live LLM benchmark suite
 docs/
+  protocol-v1.md         # Formal Wire & Runtime Protocol v1.1 specification
   architecture.md        # SDK vs. Host Agent responsibility boundary
   syntax.md              # Complete MDX/DIL syntax, tokens, catalog & validation reference
   syntax.zh-CN.md        # Syntax reference (Chinese)

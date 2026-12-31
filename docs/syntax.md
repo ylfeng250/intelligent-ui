@@ -1,16 +1,16 @@
-# Intelligent UI Syntax Reference
+# KinetUI Syntax Reference
 
 <p align="left">
   <strong>English</strong> | <a href="./syntax.zh-CN.md">简体中文</a>
 </p>
 
-This document is the authoritative language and component specification for **Intelligent UI** (`MDX` and `DIL`). Every rule below matches the exact behavior of `src/compiler/repair.ts`, `src/compiler/parse.ts`, `src/compiler/compile.ts`, `src/shared/catalog.ts`, and `src/sdk/validate.ts`.
+This document is the authoritative language and component specification for **KinetUI** (`kinetui`, supporting `MDX` and `DIL`). Every rule below matches the exact behavior of `src/compiler/repair.ts`, `src/compiler/parse.ts`, `src/compiler/compile.ts`, `src/shared/catalog.ts`, and `src/sdk/validate.ts`.
 
 ---
 
 ## 1. Two Supported Formats: MDX vs. DIL
 
-Intelligent UI supports two streaming-first formats compiled from the same component catalog:
+KinetUI supports two streaming-first formats compiled from the same component catalog:
 
 | Feature | `mdx` (Recommended Default) | `dil` (Legacy Block Format) |
 | --- | --- | --- |

@@ -1,16 +1,16 @@
-# Intelligent UI 语法与组件规范
+# KinetUI 语法与组件规范
 
 <p align="left">
   <a href="./syntax.md">English</a> | <strong>简体中文</strong>
 </p>
 
-本文档是 **Intelligent UI**（`MDX` / `DIL`）的权威语法与组件目录参考。所有规则均与编译器及校验器实现（`src/compiler/repair.ts`、`src/compiler/parse.ts`、`src/compiler/compile.ts`、`src/shared/catalog.ts`、`src/sdk/validate.ts`）严格一致。
+本文档是 **KinetUI**（`kinetui`，支持 `MDX` / `DIL`）的权威语法与组件目录参考。所有规则均与编译器及校验器实现（`src/compiler/repair.ts`、`src/compiler/parse.ts`、`src/compiler/compile.ts`、`src/shared/catalog.ts`、`src/sdk/validate.ts`）严格一致。
 
 ---
 
 ## 1. 两种格式对比：MDX 与 DIL
 
-Intelligent UI 支持两种共用同一套组件目录的流式优先语法：
+KinetUI 支持两种共用同一套组件目录的流式优先语法：
 
 | 特性 | `mdx`（默认推荐） | `dil`（经典块格式） |
 | --- | --- | --- |

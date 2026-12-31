@@ -2,7 +2,7 @@
 
 ## Core Principle: Enhanced Markdown/MDX Engine, NOT an Agent Protocol
 
-`intelligent-ui` is deliberately scoped as an **interactive Markdown / MDX UI engine** — the drop-in upgrade for `<ReactMarkdown />` or `Streamdown` when you want an LLM to output interactive, locally-stateful components inside chat responses.
+`kinetui` is deliberately scoped as an **interactive Markdown / MDX UI engine** — the drop-in upgrade for `<ReactMarkdown />` or `Streamdown` when you want an LLM to output interactive, locally-stateful components inside chat responses.
 
 It intentionally **does NOT define or own**:
 - Thinking / reasoning block formats (`thinking`, `reasoning_content`, etc.)
@@ -18,13 +18,13 @@ Every production Agent stack already has its own transport and message schema. F
 | Layer | Owned By | Responsibilities |
 | --- | --- | --- |
 | **Agent & Transport** | **Host App** | Runs LLM & tools, streams thinking/tool/citation frames in its own protocol, persists chat history |
-| **Catalog & Prompt** | **`kinetui/catalog` & `prompt`** | Single source of truth for A2UI-superset UI components; compiles Schema + read-only `dataBindings` into MDX System Prompt; strips stored view state before sending history to LLM (`buildModelMessages`) |
-| **Text Stream Compiler** | **`kinetui/server` (`createStreamCompiler`)** | Consumes **only** raw Markdown/MDX `delta: string` chunks + optional `setBinding(name, data)` calls; emits compiled JS + incremental `constants` (or repaired MDX) + `fallbackMarkdown` |
-| **Interactive Surface** | **`kinetui/client` (`createIntelligentUISurface`)** | Runs compiled UI inside an isolated Web Worker sandbox, applies flicker-free native DOM updates, emits `onStateChange(state)` and `onAction(action)` back to the host |
+| **Catalog & Prompt** | **`kinetui/catalog` & `prompt`** | Single source of truth for A2UI-superset UI components, `ActionCatalog`, and `QueryCatalog` (with Standard Schema v1 support); compiles schemas + read-only `dataBindings` into bilingual MDX System Prompts; keeps historical assistant text verbatim (`buildModelMessages`) |
+| **Text Stream Compiler** | **`kinetui/server` (`createStreamCompiler`)** | Prefix-committed incremental compiler consuming **only** raw Markdown/MDX `delta: string` chunks + optional `setBinding(name, data)` calls; emits compiled JS + incremental `constants` (or repaired MDX) + `fallbackMarkdown` |
+| **Interactive Surface** | **`kinetui/client` (`createIntelligentUISurface`)** | Runs compiled UI inside an isolated zero-`eval` Web Worker sandbox, applies flicker-free native DOM updates, supports reactive `useQuery`, one-shot `<button once>` / `<form lockOnSubmit>`, `readOnly` surfaces, and emits `onStateChange` / `onAction` / `onQuery` back to the host |
 
 ---
 
-## How Host Apps Combine Thinking + Tools + Intelligent UI
+## How Host Apps Combine Thinking + Tools + KinetUI
 
 ### 1. Server Side: Feed ONLY Text Deltas to `createStreamCompiler`
 

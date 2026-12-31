@@ -1,16 +1,17 @@
 <div align="center">
 
-# Intelligent UI
+# KinetUI
 
-**受 ChatGPT Intelligent UI 启发的开源交互式 Markdown / MDX 渲染引擎**
+**流式 Markdown / MDX 生成式 UI 协议与零 `eval` 沙箱 SDK** *（受 ChatGPT Intelligent UI 启发）*
 
-覆盖 Google A2UI Basic Catalog 全部 18 项组件原语 + 18 项扩展 · Schema 驱动提示词编译器 · 流式半成品修补 · 零 `eval` 受限 AST 沙箱运行时 · 零运行时依赖
+A2UI 严格超集组件目录（18/18 原语 + 18 项扩展）· Standard Schema v1（Zod/Valibot/ArkType）· 前缀提交 `O(N)` 增量流式编译 · 响应式只读 `useQuery` · 一次性 `<button once>` / `<form lockOnSubmit>` · 零 `eval` 抗 DoS 沙箱 · Node 20+ · 零运行时依赖
 
 <p>
+  <a href="https://www.npmjs.com/package/kinetui"><img src="https://img.shields.io/npm/v/kinetui?color=cb3837" alt="npm version" /></a>
   <a href="https://github.com/ylfeng250/kinetui/actions/workflows/ci.yml"><img src="https://github.com/ylfeng250/kinetui/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/ylfeng250/kinetui/releases"><img src="https://img.shields.io/github/v/release/ylfeng250/kinetui?color=0f766e" alt="Release" /></a>
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
-  <img src="https://img.shields.io/badge/node-%3E%3D22.18-brightgreen.svg" alt="Node.js >= 22.18" />
+  <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen.svg" alt="Node.js >= 20 LTS" />
   <img src="https://img.shields.io/badge/dependencies-0-teal.svg" alt="Zero Runtime Dependencies" />
 </p>
 
@@ -18,6 +19,7 @@
   <a href="./README.md">English</a> · <strong>简体中文</strong> ·
   <a href="https://intelligent-ui-playground.bike-bike.workers.dev">真模型在线体验 (BYOK)</a> ·
   <a href="https://ui.hopev5.com">Mock 演示站</a> ·
+  <a href="./docs/protocol-v1.md">Protocol v1.1 规范</a> ·
   <a href="./docs/syntax.zh-CN.md">语法规范</a> ·
   <a href="./docs/custom-components.zh-CN.md">默认主题与自定义组件</a> ·
   <a href="./docs/architecture.md">架构边界</a> ·
@@ -36,11 +38,11 @@
 <table>
   <tr>
     <td width="72%" align="center">
-      <img src="./docs/images/desktop-preview.png" alt="Intelligent UI 浅色默认主题演示站" />
+      <img src="./docs/images/desktop-preview.png" alt="KinetUI 浅色默认主题演示站" />
       <br /><sub>全新默认浅色主题 — 旗舰耳机 SKU 商品卡与实时 MDX 检查器</sub>
     </td>
     <td width="28%" align="center">
-      <img src="./docs/images/mobile-preview.png" alt="Intelligent UI 深色移动端自适应视图" />
+      <img src="./docs/images/mobile-preview.png" alt="KinetUI 深色移动端自适应视图" />
       <br /><sub>深色模式 · 移动端自定义组件</sub>
     </td>
   </tr>
@@ -71,11 +73,11 @@ flowchart LR
 本库定位非常纯粹：**一个「增强版 Markdown / MDX 交互渲染引擎」**（原位替代 `<ReactMarkdown />`），**绝不定义或绑死上游 Agent 协议**。详见 [`docs/architecture.md`](./docs/architecture.md)。
 
 - **SDK 只负责 5 件事**：
-  1. `kinetui/catalog`：覆盖 Google A2UI Basic Catalog 全部 18 个 UI 原语 + `grid` / `table` / `chart` / `stat` / `progress` / `badge` / `switch` / `form` / `codeblock` / `blockquote` / `link` / `cite` / `AsyncImage` / `AppBlock`，内置表单校验与 WAI-ARIA 无障碍属性，支持 `extendCatalog` 扩展；
-  2. `kinetui/prompt`：`buildSystemPrompt()` 由 Catalog 与客户端能力协商（`ClientCapabilities`：视口/语言/主题/组件集）自动编译提示词；`buildModelMessages()` 保持历史助手消息原文不动（保护 Prompt Cache），仅导出用户修改过的脏状态（自动剔除密码敏感字段并转义 XML 分隔符），同时通过 `<genui_binding_facts>` 保留多轮绑定真值；
-  3. `kinetui/validate`：`validateMdx()` / `autoFixMdx()` / `formatValidationFeedback()` 基于零 `eval` 的 AST 解析器提供语法、目录、枚举、Hook 与安全能力扫描（原生兼容 Cloudflare Workers，内置 `kinetui` CLI）；
-  4. `kinetui/server`：`createStreamCompiler()` 消费纯文本增量 `push(delta)` 与只读绑定 `setBinding` / 流后实时更新 `pushDataUpdate`，输出带协议版本、单调序号（支持 `getEventsSince` 断线续传）、异步超时保护与 `toArchive()` 标准存档的紧凑增量帧；
-  5. `kinetui/client`：`createIntelligentUISurface()` 多路复用共享 Web Worker 沙箱，支持带 `key` 的原地 DOM 协调（输入框不失焦）、`strict-bindings` 媒体 URL 防外传策略、用户手势强校验动作闭环与异步 `onAction` 状态回传。
+  1. `kinetui/catalog`：覆盖 Google A2UI Basic Catalog 全部 18 个 UI 原语 + `grid` / `table` / `chart` / `stat` / `progress` / `badge` / `switch` / `form` / `codeblock` / `blockquote` / `link` / `cite` / `AsyncImage` / `AppBlock`，支持结构化 `PropSchema`（`array`/`object`/`union`/`required`）、零依赖 **Standard Schema v1**（`fromStandardSchema` 兼容 Zod/Valibot/ArkType）、`ActionCatalog` / `QueryCatalog` 与 `extendCatalog` 扩展；
+  2. `kinetui/prompt`：`buildSystemPrompt()` 支持中英双语（`locale: "zh" | "en"`），由 Catalog、动作/查询目录与客户端能力协商（`ClientCapabilities`）自动编译提示词；`buildModelMessages()` 保持历史助手消息原文不动（保护 Prompt Cache），仅导出用户修改过的脏状态（自动剔除密码敏感字段与内部锁键、转义 XML 分隔符），并通过 `<genui_binding_facts>` 保留多轮绑定真值；
+  3. `kinetui/validate`：`validateMdx()` / `autoFixMdx()` / `formatValidationFeedback()` 基于零 `eval` 的 AST 解析器提供语法、目录、必填项、枚举、Hook、资源配额与安全能力扫描（原生兼容 Cloudflare Workers，内置 `kinetui` CLI）；
+  4. `kinetui/server`：`createStreamCompiler()` 内置前缀提交式增量编译器（消除长流 `O(N^2)`，31 KB 长流提速 ~38x），消费纯文本增量 `push(delta)` 与只读绑定 `setBinding` / 流后实时更新 `pushDataUpdate`，输出带 Protocol `v1.1` 版本、单调序号（支持 `getEventsSince` 断线续传）、`onTelemetry` 观测钩子、异步超时保护与 `toArchive()` 标准存档的紧凑增量帧；
+  5. `kinetui/client`：`createIntelligentUISurface()` 多路复用共享零 `eval` 抗 DoS Web Worker 沙箱，支持带 `key` 的原地 DOM 协调、响应式只读 `useQuery`（筛选/分页 0 轮模型调用）、声明式 `GenUI.validate`、一次性 `<button once>` / `<form lockOnSubmit>`（原生 `<fieldset disabled>` 真禁用 + 刷新持久化与真幂等）、Surface 级 `readOnly` / `setReadOnly()` 与 `strict-bindings` 媒体 URL 防外传策略。
 - **宿主应用 / Agent 框架继续完全掌控**：思考过程（`thinking`）、工具调用卡片（`tool_call` / `tool_result`）、来源引用、鉴权与传输协议。在你的消息 `parts[]` 渲染列表里，思考和工具由宿主自己画，文本块原位放 `<IntelligentUISurface />` 即可；如需让 UI 引用工具返回的真实价格/库存，调用一次 `compiler.setBinding("product", toolResult)` 即可零耦合打通。
 
 *(注：本仓库演示页中的思考过程与工具调用条位于演示宿主层 [`src/app/agent-trace.ts`](./src/app/agent-trace.ts)，仅作为集成范例，不属于 SDK。)*
@@ -84,7 +86,7 @@ flowchart LR
 
 ## 与主流生成式 UI 方案对比
 
-| 维度 | **Intelligent UI** | Google A2UI | Vercel `json-render` | Thesys OpenUI |
+| 维度 | **KinetUI (`kinetui`)** | Google A2UI | Vercel `json-render` | Thesys OpenUI |
 | --- | --- | --- | --- | --- |
 | 描述格式 | **流式 MDX + `useState`**（兼容 DIL） | JSONL 扁平邻接表 | JSON / JSON Patch | 紧凑 DSL（`openui-lang`） |
 | 正文与 UI 混排 | **同一流内原生 Markdown + JSX 混排** | 独立 Surface 消息 | 组件树 | DSL 树 |
@@ -117,6 +119,10 @@ DEEPSEEK_API_KEY=sk-xxx npm run eval
 ---
 
 ## 快速接入
+
+```bash
+npm install kinetui
+```
 
 ### 一、服务端接入（嵌入你已有的 Agent 流循环）
 
@@ -271,16 +277,18 @@ npx kinetui prompt --format mdx
 
 ## 本地运行与验证
 
-需要 **Node.js >= 22.18**（原生 TypeScript 执行，零运行时依赖）。
+兼容 **Node.js >= 20 LTS**（零运行时依赖；Node >= 22.18 直接原生执行 TS，Node 20 通过内置增量编译运行器自动执行）。
 
 ```bash
 npm install
-npm run dev        # 启动本地演示站 http://127.0.0.1:5178
-npm run typecheck  # 严格 TypeScript 类型检查（tsc --noEmit）
-npm test           # 40 项单元测试与 CLI 测试
-npm run boundary   # 6 大类 19 项边界用例套件
-npm run edge       # 极端边缘与看门狗恢复测试
-npm run build      # 构建生产产物
+npm run dev           # 启动本地演示站 http://127.0.0.1:5178
+npm run typecheck     # 严格 TypeScript 类型检查（tsc --noEmit）
+npm run build:sdk     # 编译纯 ESM + .d.ts 产物到 dist-sdk/
+npm test              # 70 项单元测试与 CLI 测试（原生 TS）
+npm run test:compiled # 70 项单元测试（Node 20 编译态路径）
+npm run boundary      # 6 大类 19 项边界用例套件
+npm run edge          # 极端边缘与看门狗恢复测试
+npm run build         # 构建生产产物（SDK + 演示站）
 ```
 
 ---

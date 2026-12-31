@@ -1,4 +1,4 @@
-# Intelligent UI Wire & Runtime Protocol Specification (v1.1)
+# KinetUI Wire & Runtime Protocol Specification (v1.1)
 
 > **Status**: Protocol `v1.1` (`PROTOCOL_VERSION = "1.1"`, `CATALOG_VERSION = "1.1.0"`)  
 > **Scope**: Transport-agnostic UI streaming, capability negotiation, closed-loop actions, reactive read-only queries, declarative form validation, archiving, and sandbox security invariants.
@@ -7,7 +7,7 @@
 
 ## 1. Design Boundaries
 
-Intelligent UI defines **strictly the interactive UI layer** — not the host Agent's transport, reasoning, tool execution, or authentication protocol:
+KinetUI (`kinetui`) defines **strictly the interactive UI layer** — not the host Agent's transport, reasoning, tool execution, or authentication protocol:
 
 - **Server → Client**: Streams incremental compiled UI patches (`compile` mode) or repaired MDX (`mdx` mode) along with `appData` (read-only authoritative bindings + async component results) and `fallbackMarkdown`.
 - **Sandbox → Renderer**: Emits exactly 5 minimal UI operations (`CREATE`, `SET`, `PLACE`, `REMOVE`, `TEXT`).
