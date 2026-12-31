@@ -370,6 +370,7 @@ export async function POST(req: NextRequest) {
       }> => {
         const useTools = allowTools && activeTools.length > 0;
         let hasContent = false;
+        let sawOpenAiDelta = false;
         const toolCallMap = new Map<number, { id: string; name: string; arguments: string }>();
 
         const emitContentChunk = (text: string) => {
@@ -412,6 +413,7 @@ export async function POST(req: NextRequest) {
           const msg = choices?.[0]?.message;
 
           if (delta) {
+            sawOpenAiDelta = true;
             const reasoningDelta = delta.reasoning_content || delta.reasoning;
             if (reasoningDelta) send({ type: "thinking", delta: reasoningDelta });
             if (delta.tool_calls?.length) {
@@ -431,6 +433,10 @@ export async function POST(req: NextRequest) {
             if (delta.content) emitContentChunk(delta.content);
             return;
           }
+
+          // Workers AI OpenAI-format streams may emit a final summary frame containing `message` or `response`;
+          // skip it once streaming `delta` chunks have already been consumed so content is never duplicated.
+          if (sawOpenAiDelta) return;
 
           if (msg) {
             if (msg.reasoning_content) send({ type: "thinking", delta: msg.reasoning_content });
